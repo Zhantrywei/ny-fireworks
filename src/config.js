@@ -1,36 +1,40 @@
 // 场景与演出布局参数（世界坐标：海平面 y=0，相机朝 -z 微微仰视看向远处的大桥与城市）
 // 画面比例 16:9：下 1/5 海 + 桥，上 4/5 夜空
 
+// 文字烟花：优先用笔画清晰的粗体（Noto Sans SC / 微软雅黑），只加很细的圆角描边保持圆润感
 export const TEXT_STYLE = {
-  fontStack: '"YouYuan", "幼圆", "PingFang SC", "Microsoft YaHei", "Noto Sans SC", sans-serif',
+  fontStack: '"Noto Sans SC", "Microsoft YaHei", "PingFang SC", "SimHei", sans-serif',
   countdown: {
     fontSize: 300,
-    strokeWidth: 26,
+    fontWeight: 700,
+    strokeWidth: 5,
     targetHeight: 16.5,
     maxWidth: 12,
-    maxPoints: 4200,
+    maxPoints: 6000,
     stepPx: 4,
-    colors: ['#ffffff', '#fff0c0', '#ffd27a'],
+    colors: ['#ffffff', '#fff8ec', '#ffefd8'],
   },
-  // 第一行：2027（亮金）
+  // 第一行：2027（暖白微金）
   line1: {
     fontSize: 300,
-    strokeWidth: 24,
+    fontWeight: 700,
+    strokeWidth: 5,
     targetHeight: 7.6,
     maxWidth: 23,
-    maxPoints: 5200,
+    maxPoints: 8000,
     stepPx: 4,
-    colors: ['#fff9e8', '#ffe6b0', '#ffc978', '#ffab52'],
+    colors: ['#fffdf7', '#fff5e2', '#ffeacb', '#ffe0b6'],
   },
-  // 第二行：新年快乐（白金色，参考视频里的高亮白字）
+  // 第二行：新年快乐（高亮白字）
   line2: {
     fontSize: 300,
-    strokeWidth: 24,
+    fontWeight: 700,
+    strokeWidth: 5,
     targetHeight: 7.6,
     maxWidth: 26,
-    maxPoints: 6500,
+    maxPoints: 10000,
     stepPx: 4,
-    colors: ['#ffffff', '#fff6e4', '#ffe9c8', '#ffd9a8'],
+    colors: ['#ffffff', '#fffaf2', '#fff3e2', '#ffeedc'],
   },
 };
 
@@ -69,12 +73,8 @@ export const TIMELINE = {
 // 终章依次打几张照片：0 表示 public/photos 里的照片全部打完；也可填 1 / 2 / 3 限制数量
 export const FINALE_PHOTO_COUNT = 0;
 
-// 终章照片烟花的位置与最大尺寸（每次只打一张，居中放大；竖图按高度撑满，横图按宽度撑满）
-export const PHOTO_SLOT = { pos: [0, 19.5, -8], maxW: 44, maxH: 28 };
+// 终章照片：以真实图片卡片展示，火箭打到该位置炸开时弹出照片卡（卡片位置/圆角金边见 style.css 的 .photo-card）
+export const PHOTO_SLOT = { pos: [0, 19.5, -8] };
 
-export const PHOTO_OPTS = {
-  maxPoints: 28000,
-  brightness: 1.08,
-  sizeFactor: 1.8,
-  jitter: 0.16,
-};
+// 照片弹出时的烟花：金色大花在相框后方炸开
+export const PHOTO_REVEAL = { type: 'grand', palette: 'gold', power: 1.0, launchDur: 0.85 };

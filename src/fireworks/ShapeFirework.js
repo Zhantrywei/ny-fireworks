@@ -24,7 +24,6 @@ attribute vec3 aBurst;
 attribute vec3 aDrift;
 attribute vec4 aSeed;
 attribute float aSize;
-attribute float aAlpha;
 
 varying vec3 vColor;
 varying float vAlpha;
@@ -71,7 +70,7 @@ void main() {
   float flash = exp(-bt * 7.0);
 
   vColor = aColor * uBrightness * (1.0 - 0.5 * uColorJitter + uColorJitter * aSeed.y) * (1.0 + 0.28 * hit + 0.12 * flash);
-  vAlpha = alpha * aAlpha;
+  vAlpha = alpha;
 
   vec4 mv = modelViewMatrix * vec4(p, 1.0);
   gl_Position = projectionMatrix * mv;
@@ -165,10 +164,6 @@ export class ShapeFirework {
     geometry.setAttribute('aDrift', new THREE.BufferAttribute(drift, 3));
     geometry.setAttribute('aSeed', new THREE.BufferAttribute(seeds, 4));
     geometry.setAttribute('aSize', new THREE.BufferAttribute(sizes, 1));
-    geometry.setAttribute(
-      'aAlpha',
-      new THREE.BufferAttribute(pattern.alphas ?? new Float32Array(n).fill(1), 1),
-    );
 
     const uniforms = {
       uTime: { value: 0 },

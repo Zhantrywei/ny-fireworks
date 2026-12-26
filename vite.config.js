@@ -64,7 +64,7 @@ function assetsPlugin() {
         if (mod) server.moduleGraph.invalidateModule(mod);
         server.ws.send({ type: 'full-reload' });
       };
-      server.watcher.on('add', refresh).on('unlink', refresh);
+      server.watcher.on('add', refresh).on('unlink', refresh).on('change', refresh);
     },
   };
 }

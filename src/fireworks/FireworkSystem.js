@@ -106,10 +106,20 @@ export class FireworkSystem {
   }
 
   // 发射一枚图案烟花弹：火箭从海平线升空 → 爆炸 → 粒子聚合成图案
+  // light / smoke 可关掉，避免文字类烟花背后出现一片黄雾
   launchShapeShell(
     pattern,
     center,
-    { launchDur = 0.82, launchFrom = null, shellColor = '#ffd9a0', boomPower = 0.85, shape = {}, onSpawn = null } = {},
+    {
+      launchDur = 0.82,
+      launchFrom = null,
+      shellColor = '#ffd9a0',
+      boomPower = 0.85,
+      shape = {},
+      onSpawn = null,
+      light = true,
+      smoke = true,
+    } = {},
   ) {
     this.audio.launch(boomPower * 0.8, launchDur);
     const start = launchFrom ?? this.horizonStart(center);
@@ -126,19 +136,21 @@ export class FireworkSystem {
         this.audio.boom(boomPower);
         const fw = this.spawnShape(pattern, { ...shape, origin: center.clone() });
         if (onSpawn) onSpawn(fw);
-        if (this.world) {
+        if (this.world && light) {
           this.world.addBurstLight({ pos: center, color: avg, power: boomPower * 0.95, spread: 26, life: 1.7 });
         }
-        this.smoke.burst({
-          pos: center,
-          color: avg,
-          count: 3,
-          spread: 5,
-          size: 9,
-          life: [2.0, 3.4],
-          alpha: 0.09,
-          colorMix: 0.45,
-        });
+        if (smoke) {
+          this.smoke.burst({
+            pos: center,
+            color: avg,
+            count: 3,
+            spread: 5,
+            size: 9,
+            life: [2.0, 3.4],
+            alpha: 0.09,
+            colorMix: 0.45,
+          });
+        }
       },
     });
   }

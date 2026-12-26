@@ -147,22 +147,24 @@ export function sampleSpriteCanvas(
   return null;
 }
 
-// 圆润可爱的文字烟花：加粗描边（round join/cap）让字形胖乎乎
+// 文字烟花：粗体清晰字形采样成小抖动点阵，笔画分明（避免描边过粗、粒子过密导致粘连）
 export function makeTextPattern(
   text,
   {
     fontSize = 300,
-    strokeWidth = 22,
+    fontWeight = 700,
+    strokeWidth = 4,
     targetHeight = 5.2,
     maxWidth = 16,
     maxPoints = 6000,
     stepPx = 4,
     colors = ['#fff3c4', '#ffd166'],
-    fontStack = '"YouYuan", "幼圆", "PingFang SC", "Microsoft YaHei", sans-serif',
+    fontStack = '"Noto Sans SC", "Microsoft YaHei", "PingFang SC", "SimHei", sans-serif',
+    jitter = 0.14,
     seed = 2027,
   } = {},
 ) {
-  const font = `900 ${fontSize}px ${fontStack}`;
+  const font = `${fontWeight} ${fontSize}px ${fontStack}`;
   const probe = makeCanvas(8, 8).getContext('2d');
   probe.font = font;
   const measured = Math.ceil(probe.measureText(text).width);
@@ -189,7 +191,7 @@ export function makeTextPattern(
     stepPx,
     maxPoints,
     alphaMin: 90,
-    jitter: 0.42,
+    jitter,
     colorFn: gradientColors(colors),
     seed,
   });
@@ -384,98 +386,4 @@ export function makeSheepPattern({
     colorFn: gradientColors(colors, { sparkle: 0.1 }),
     seed: 2027,
   });
-}
-
-// 照片 → 彩色粒子点阵（保持原色；坐标抖动小、亮度噪点低，保证画面清晰）
-export function makePhotoPattern(
-  img,
-  {
-    maxW = 13.5,
-    maxH = 10.8,
-    maxPoints = 28000,
-    brightness = 1,
-    jitter = 0.16,
-    zJitter = 0.08,
-    lumaMin = 10,
-    fadeEnd = 50,
-    autoExposure = true,
-    targetMean = 0.38,
-    minGamma = 0.52,
-    maxGamma = 1.8,
-    knee = 0.27,
-    kneeSoft = 2.6,
-  } = {},
-) {
-  const srcW = img.naturalWidth || img.width;
-  const srcH = img.naturalHeight || img.height;
-  const aspect = srcW / srcH;
-
-  let worldW = maxW;
-  let worldH = worldW / aspect;
-  if (worldH > maxH) {
-    worldH = maxH;
-    worldW = worldH * aspect;
-  }
-
-  const cols = Math.max(20, Math.round(Math.sqrt(maxPoints * aspect)));
-  const rows = Math.max(20, Math.round(cols / aspect));
-  const canvas = makeCanvas(cols, rows);
-  const ctx = canvas.getContext('2d', { willReadFrequently: true });
-  ctx.imageSmoothingEnabled = true;
-  ctx.imageSmoothingQuality = 'high';
-  ctx.drawImage(img, 0, 0, cols, rows);
-  const data = ctx.getImageData(0, 0, cols, rows).data;
-
-  // 自动曝光（Gamma）：暗调照片提亮暗部与主体，高亮照片稍压，不剪掉高光也不改色相
-  const lut = new Float32Array(256);
-  let gamma = 1;
-  if (autoExposure) {
-    let sum = 0;
-    for (let i = 0; i < data.length; i += 4) {
-      sum += 0.2126 * data[i] + 0.7152 * data[i + 1] + 0.0722 * data[i + 2];
-    }
-    const meanSrgb = sum / Math.max(1, cols * rows * 255);
-    gamma = Math.min(maxGamma, Math.max(minGamma, Math.log(targetMean) / Math.log(Math.max(meanSrgb, 0.01))));
-  }
-  for (let i = 0; i < 256; i++) {
-    let v = srgbToLinear(255 * Math.pow(i / 255, gamma));
-    // 高光肩部压缩：保留亮部细节，避免整块白色被泛光糊掉
-    if (v > knee) v = knee + (v - knee) / (1 + (v - knee) * kneeSoft);
-    lut[i] = v;
-  }
-
-  const rand = mulberry32(77);
-  const pts = [];
-  const colors = [];
-  const alphas = [];
-  const cellW = worldW / cols;
-  const cellH = worldH / rows;
-  for (let y = 0; y < rows; y++) {
-    for (let x = 0; x < cols; x++) {
-      const idx = (y * cols + x) * 4;
-      const r = data[idx];
-      const g = data[idx + 1];
-      const b = data[idx + 2];
-      const luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
-      if (luma < lumaMin) continue;
-      const k = Math.min(1, (luma - lumaMin) / Math.max(1, fadeEnd - lumaMin));
-      alphas.push(k * k * (3 - 2 * k));
-      pts.push(
-        ((x + 0.5) / cols - 0.5) * worldW + (rand() - 0.5) * cellW * jitter,
-        (0.5 - (y + 0.5) / rows) * worldH + (rand() - 0.5) * cellH * jitter,
-        (rand() - 0.5) * zJitter,
-      );
-      const br = brightness * (0.94 + 0.12 * rand());
-      colors.push(lut[r] * br, lut[g] * br, lut[b] * br);
-    }
-  }
-  return {
-    positions: new Float32Array(pts),
-    colors: new Float32Array(colors),
-    alphas: new Float32Array(alphas),
-    count: pts.length / 3,
-    cellWorld: (cellW + cellH) * 0.5,
-    worldW,
-    worldH,
-  };
 }
