@@ -4,13 +4,12 @@ import { RenderPass } from 'three/addons/postprocessing/RenderPass.js';
 import { UnrealBloomPass } from 'three/addons/postprocessing/UnrealBloomPass.js';
 import { OutputPass } from 'three/addons/postprocessing/OutputPass.js';
 import assets from 'virtual:assets';
-import './style.css';
 import { createWorld } from './world.js';
 import { RocketSystem } from './fireworks/RocketSystem.js';
 import { FireworkSystem, AMBIENT_PALETTE } from './fireworks/FireworkSystem.js';
 import { AudioManager } from './audio.js';
 import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
-import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, PHOTO_SLOT, PHOTO_REVEAL } from './config.js';
+import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, PHOTO_SLOTS, PHOTO_REVEAL } from './config.js';
 
 // ---------- 渲染器 / 相机 / 后期 ----------
 const canvas = document.getElementById('scene');
@@ -131,8 +130,10 @@ const introEl = document.getElementById('intro');
 const startBtn = document.getElementById('startBtn');
 const replayBtn = document.getElementById('replayBtn');
 const toastEl = document.getElementById('toast');
-const photoCard = document.getElementById('photoCard');
-const photoImg = document.getElementById('photoImg');
+const photoCards = [
+  { el: document.getElementById('photoCard0'), img: document.getElementById('photoImg0'), tilt: -5, state: null },
+  { el: document.getElementById('photoCard1'), img: document.getElementById('photoImg1'), tilt: 5, state: null },
+];
 let toastTimer = 0;
 
 function showToast(text, ms = 4500) {
@@ -154,58 +155,66 @@ function shuffle(arr) {
 const v3 = (p) => new THREE.Vector3(p[0], p[1], p[2]);
 const pickPalette = () => AMBIENT_PALETTE[(Math.random() * AMBIENT_PALETTE.length) | 0];
 
-// ---------- 终章照片卡片（真实图片 + 圆角金边，DOM 叠加在画布上） ----------
-let photoState = null; // { phase: 'in' | 'hold' | 'out', age }
-
-function showPhotoCard(item) {
-  photoImg.src = item.url;
-  photoCard.style.visibility = 'visible';
-  photoState = { phase: 'in', age: 0 };
+// ---------- 终章照片卡片（真实图片 + 圆角金边，DOM 叠加在画布上；每屏左右两张、带倾斜） ----------
+function showPhotoCard(i, item) {
+  const c = photoCards[i];
+  c.img.src = item.url;
+  c.el.style.visibility = 'visible';
+  c.state = { phase: 'in', age: 0 };
 }
 
-function hidePhotoCard() {
-  if (photoState && photoState.phase !== 'out') photoState = { phase: 'out', age: 0 };
-}
-
-function resetPhotoCard() {
-  photoState = null;
-  photoCard.style.visibility = 'hidden';
-  photoCard.style.opacity = '0';
-}
-
-function updatePhotoCard(dt) {
-  if (!photoState) return;
-  photoState.age += dt;
-  let opacity = 1;
-  let scale = 1;
-  if (photoState.phase === 'in') {
-    const k = Math.min(1, photoState.age / 0.5);
-    const e = 1 - Math.pow(1 - k, 3);
-    opacity = e;
-    scale = 1.05 - 0.05 * e;
-    if (k >= 1) {
-      photoState.phase = 'hold';
-      photoState.age = 0;
-    }
-  } else if (photoState.phase === 'out') {
-    const k = Math.min(1, photoState.age / 0.6);
-    const e = k * k * (3 - 2 * k);
-    opacity = 1 - e;
-    scale = 1 + 0.03 * e;
-    if (k >= 1) {
-      resetPhotoCard();
-      return;
-    }
+function hidePhotoCards() {
+  for (const c of photoCards) {
+    if (c.state && c.state.phase !== 'out') c.state = { phase: 'out', age: 0 };
   }
-  photoCard.style.opacity = opacity.toFixed(3);
-  photoCard.style.transform = `translate(-50%, -50%) scale(${scale.toFixed(4)})`;
+}
+
+function resetPhotoCards() {
+  for (const c of photoCards) {
+    c.state = null;
+    c.el.style.visibility = 'hidden';
+    c.el.style.opacity = '0';
+  }
+}
+
+function updatePhotoCards(dt) {
+  for (const c of photoCards) {
+    const st = c.state;
+    if (!st) continue;
+    st.age += dt;
+    let opacity = 1;
+    let scale = 1;
+    if (st.phase === 'in') {
+      const k = Math.min(1, st.age / 0.5);
+      const e = 1 - Math.pow(1 - k, 3);
+      opacity = e;
+      scale = 1.05 - 0.05 * e;
+      if (k >= 1) {
+        st.phase = 'hold';
+        st.age = 0;
+      }
+    } else if (st.phase === 'out') {
+      const k = Math.min(1, st.age / 0.6);
+      const e = k * k * (3 - 2 * k);
+      opacity = 1 - e;
+      scale = 1 + 0.03 * e;
+      if (k >= 1) {
+        c.state = null;
+        c.el.style.visibility = 'hidden';
+        c.el.style.opacity = '0';
+        continue;
+      }
+    }
+    c.el.style.opacity = opacity.toFixed(3);
+    c.el.style.transform = `translate(-50%, -50%) rotate(${c.tilt}deg) scale(${scale.toFixed(4)})`;
+  }
 }
 
 function startShow() {
   replayBtn.hidden = true;
   fireworks.clearShapes();
   fireworks.clearSmoke();
-  resetPhotoCard();
+  resetPhotoCards();
   fireworks.maxAmbient = 10;
   rockets.clear();
   sheepList = [];
@@ -285,16 +294,16 @@ function startShow() {
     fireworks.launchComet(v3([0, 43, -74]), { dur: 1.95, palette: 'gold', type: 'grand', power: 1.2 });
   });
 
-  // 5. 终章：照片逐张展示（一次一张、真实图片放大居中；默认把照片全部依次展示）
+  // 5. 终章：照片每屏左右两张并排（带倾斜），左右轮流发射、逐屏轮换展示
   const F = TIMELINE.finaleLaunch;
   const picks = shuffle(photoImages);
   const want = FINALE_PHOTO_COUNT > 0 ? Math.min(FINALE_PHOTO_COUNT, picks.length) : picks.length;
   const count = Math.min(want, picks.length);
+  const rounds = Math.ceil(count / 2);
   let lastLaunch = F;
 
   if (count > 0) {
     at(F, () => fireworks.setAmbientInterval(1.35, 2.5));
-    const slot = PHOTO_SLOT;
     const sideShells = [
       ['cascade', 'purple'],
       ['peony', 'pink'],
@@ -305,34 +314,39 @@ function startShow() {
       ['peony', 'magenta'],
       ['cascade', 'violet'],
     ];
-    for (let i = 0; i < count; i++) {
-      const item = picks[i];
-      const launchT = F + i * TIMELINE.finaleStagger;
-      lastLaunch = launchT;
-      // 火箭从海平线升到相框位置炸开金色大花，随后照片卡片淡入
-      at(launchT, () =>
-        fireworks.launchBurstShell(PHOTO_REVEAL.type, v3(slot.pos), {
-          palette: PHOTO_REVEAL.palette,
-          launchDur: PHOTO_REVEAL.launchDur,
-          power: PHOTO_REVEAL.power,
-        }),
-      );
-      at(launchT + PHOTO_REVEAL.launchDur, () => showPhotoCard(item));
-      if (i < count - 1) at(launchT + TIMELINE.finaleStagger, () => hidePhotoCard());
-      const [typeA, palA] = sideShells[i % sideShells.length];
-      const [typeB, palB] = sideShells[(i + 3) % sideShells.length];
-      const side = i % 2 === 0 ? -1 : 1;
-      at(launchT + 1.55, () =>
+    for (let r = 0; r < rounds; r++) {
+      const roundT = F + r * TIMELINE.finaleStagger;
+      lastLaunch = roundT;
+      for (let k = 0; k < 2; k++) {
+        const item = picks[r * 2 + k];
+        if (!item) break;
+        const slot = PHOTO_SLOTS[k];
+        const launchT = roundT + k * PHOTO_REVEAL.sideDelay;
+        // 左右两张轮流发射：火箭升到相框位置炸开金色大花，随后照片卡片淡入
+        at(launchT, () =>
+          fireworks.launchBurstShell(PHOTO_REVEAL.type, v3(slot.pos), {
+            palette: PHOTO_REVEAL.palette,
+            launchDur: PHOTO_REVEAL.launchDur,
+            power: PHOTO_REVEAL.power,
+          }),
+        );
+        at(launchT + PHOTO_REVEAL.launchDur, () => showPhotoCard(k, item));
+      }
+      if (r < rounds - 1) at(roundT + TIMELINE.finaleStagger, () => hidePhotoCards());
+      const [typeA, palA] = sideShells[r % sideShells.length];
+      const [typeB, palB] = sideShells[(r + 3) % sideShells.length];
+      const side = r % 2 === 0 ? -1 : 1;
+      at(roundT + 1.55, () =>
         fireworks.launchBurstShell(
           typeA,
-          v3([side * (42 + (i % 3) * 3), 27 + (i % 4) * 2.5, -80 - (i % 2) * 5]),
+          v3([side * (42 + (r % 3) * 3), 27 + (r % 4) * 2.5, -80 - (r % 2) * 5]),
           { palette: palA, launchDur: 0.84, power: 0.84 },
         ),
       );
-      at(launchT + 2.75, () =>
+      at(roundT + 2.75, () =>
         fireworks.launchBurstShell(
           typeB,
-          v3([-side * (40 + ((i + 1) % 3) * 3), 31 + ((i + 2) % 3) * 2.5, -84 - (i % 2) * 3]),
+          v3([-side * (40 + ((r + 1) % 3) * 3), 31 + ((r + 2) % 3) * 2.5, -84 - (r % 2) * 3]),
           { palette: palB, launchDur: 0.84, power: 0.76 },
         ),
       );
@@ -351,7 +365,7 @@ function startShow() {
 
   // 6. 收尾齐放（在最后一张照片之后）
   const C = lastLaunch + TIMELINE.finaleClosingDelay;
-  at(C - 0.6, () => hidePhotoCard());
+  at(C - 0.6, () => hidePhotoCards());
   at(C, () => fireworks.launchBurstShell('grand', v3([0, 40, -76]), { palette: 'white', launchDur: 0.9, power: 1.3 }));
   at(C + 0.25, () => fireworks.launchBurstShell('dahlia', v3([-40, 30, -78]), { palette: 'pink', launchDur: 0.86, power: 1.0 }));
   at(C + 0.4, () => fireworks.launchBurstShell('cascade', v3([40, 30, -78]), { palette: 'purple', launchDur: 0.86, power: 1.0 }));
@@ -402,7 +416,7 @@ function frame(now) {
   rockets.update(dt);
   fireworks.update(dt);
   world.update(clock.time, dt);
-  updatePhotoCard(dt);
+  updatePhotoCards(dt);
 
   // 小羊蹦跳：起跳拉伸、落地压扁
   for (const s of sheepList) {

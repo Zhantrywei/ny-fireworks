@@ -36,11 +36,9 @@ body {
   display: block;
 }
 
-/* 终章照片卡片：真实图片 + 圆角 + 暖金边框与柔光 */
+/* 终章照片卡片：每屏左右两张、带倾斜；真实图片 + 圆角 + 暖金边框与柔光 */
 .photo-card {
   position: absolute;
-  left: 50%;
-  top: 38.6%;
   z-index: 4;
   padding: 0.55vh;
   border-radius: 2.6vh;
@@ -52,14 +50,27 @@ body {
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
-  transform: translate(-50%, -50%);
   will-change: transform, opacity;
+}
+
+.photo-card.left {
+  left: 29.5%;
+  top: 39%;
+  --tilt: -5deg;
+  transform: translate(-50%, -50%) rotate(var(--tilt));
+}
+
+.photo-card.right {
+  left: 70.5%;
+  top: 41%;
+  --tilt: 5deg;
+  transform: translate(-50%, -50%) rotate(var(--tilt));
 }
 
 .photo-card img {
   display: block;
-  max-width: 63vw;
-  max-height: 67.4vh;
+  max-width: 33vw;
+  max-height: 64vh;
   width: auto;
   height: auto;
   border-radius: 2.05vh;

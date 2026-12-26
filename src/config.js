@@ -73,8 +73,11 @@ export const TIMELINE = {
 // 终章依次打几张照片：0 表示 public/photos 里的照片全部打完；也可填 1 / 2 / 3 限制数量
 export const FINALE_PHOTO_COUNT = 0;
 
-// 终章照片：以真实图片卡片展示，火箭打到该位置炸开时弹出照片卡（卡片位置/圆角金边见 style.css 的 .photo-card）
-export const PHOTO_SLOT = { pos: [0, 19.5, -8] };
+// 终章照片：每屏左右两张并排、带轻微倾斜（CSS 卡片位置/角度见 style.css 的 .photo-card.left / .right）
+export const PHOTO_SLOTS = [
+  { pos: [-14, 19.5, -8] },
+  { pos: [14, 19.5, -8] },
+];
 
-// 照片弹出时的烟花：金色大花在相框后方炸开
-export const PHOTO_REVEAL = { type: 'grand', palette: 'gold', power: 1.0, launchDur: 0.85 };
+// 照片弹出时的烟花：金色大花在相框后方炸开；sideDelay 为同屏右侧照片比左侧晚发射的秒数（左右轮流打）
+export const PHOTO_REVEAL = { type: 'grand', palette: 'gold', power: 1.0, launchDur: 0.85, sideDelay: 0.55 };
