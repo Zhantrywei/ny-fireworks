@@ -1,0 +1,8 @@
+node_modules
+dist
+.DS_Store
+*.local
+
+# 本地照片，不上传到仓库（仅保留目录占位文件）
+public/photos/*
+!public/photos/.gitkeep

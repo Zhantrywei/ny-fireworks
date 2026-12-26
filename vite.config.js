@@ -1,0 +1,75 @@
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { defineConfig } from 'vite';
+
+const root = path.dirname(fileURLToPath(import.meta.url));
+const publicDir = path.join(root, 'public');
+
+const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif']);
+const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac']);
+
+function listFiles(dir, exts) {
+  try {
+    return fs
+      .readdirSync(dir, { withFileTypes: true })
+      .filter((e) => e.isFile() && exts.has(path.extname(e.name).toLowerCase()))
+      .map((e) => e.name)
+      .sort((a, b) => a.localeCompare(b, 'zh-CN', { numeric: true }));
+  } catch {
+    return [];
+  }
+}
+
+// 扫描 public/photos 与 public/audio，往里丢文件即可被自动发现
+function scanAssets() {
+  const photos = listFiles(path.join(publicDir, 'photos'), PHOTO_EXT).map(
+    (f) => `/photos/${encodeURIComponent(f)}`,
+  );
+  const audio = listFiles(path.join(publicDir, 'audio'), AUDIO_EXT);
+  const url = (f) => `/audio/${encodeURIComponent(f)}`;
+  const isBgm = (f) => /^bgm/i.test(f);
+  const isLaunch = (f) => !isBgm(f) && /^launch/i.test(f);
+  return {
+    photos,
+    bgm: audio.filter(isBgm).map(url),
+    launches: audio.filter(isLaunch).map(url),
+    // 其余音频（如 fireworks*.mp3）都当作爆炸音效
+    booms: audio.filter((f) => !isBgm(f) && !isLaunch(f)).map(url),
+  };
+}
+
+const VIRTUAL_ID = 'virtual:assets';
+const RESOLVED_ID = '\0' + VIRTUAL_ID;
+
+function assetsPlugin() {
+  const dirs = [path.join(publicDir, 'photos'), path.join(publicDir, 'audio')];
+  return {
+    name: 'ny-fireworks-assets',
+    resolveId(id) {
+      if (id === VIRTUAL_ID) return RESOLVED_ID;
+    },
+    load(id) {
+      if (id === RESOLVED_ID) return `export default ${JSON.stringify(scanAssets())};`;
+    },
+    configureServer(server) {
+      for (const d of dirs) {
+        fs.mkdirSync(d, { recursive: true });
+        server.watcher.add(d);
+      }
+      const refresh = (file) => {
+        const dir = path.dirname(path.resolve(file));
+        if (!dirs.some((d) => path.resolve(d) === dir)) return;
+        const mod = server.moduleGraph.getModuleById(RESOLVED_ID);
+        if (mod) server.moduleGraph.invalidateModule(mod);
+        server.ws.send({ type: 'full-reload' });
+      };
+      server.watcher.on('add', refresh).on('unlink', refresh);
+    },
+  };
+}
+
+export default defineConfig({
+  plugins: [assetsPlugin()],
+  server: { port: 5173, host: '0.0.0.0' },
+});
