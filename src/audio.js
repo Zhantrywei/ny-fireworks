@@ -1,20 +1,24 @@
 // 背景音乐 + 升空/爆炸音效（WebAudio）。音频文件缺失时自动降级：BGM 静音，升空与爆炸用合成音代替
 export class AudioManager {
-  constructor({ bgm = [], booms = [], launches = [] } = {}) {
+  constructor({ bgm = [], crowd = [], booms = [], launches = [] } = {}) {
     this.bgmUrls = bgm;
+    this.crowdUrls = crowd;
     this.boomUrls = booms;
     this.launchUrls = launches;
     this.ctx = null;
     this.master = null;
     this.bgmBuffer = null;
+    this.crowdBuffer = null;
     this.boomBuffers = [];
     this.launchBuffers = [];
     this.noiseBuffer = null;
     this.bgmSource = null;
     this.bgmGain = null;
+    this.crowdSource = null;
     this.wantBgm = false;
     this.lastBoomAt = -1;
     this.bgmVolume = 0.5;
+    this.crowdVolume = 0.95;
     this.sfxVolume = 0.85;
   }
 
@@ -44,6 +48,16 @@ export class AudioManager {
           .then((buf) => {
             this.bgmBuffer = buf;
             if (this.wantBgm) this.startBgm();
+          })
+          .catch(() => {}),
+      );
+    }
+    for (const url of this.crowdUrls) {
+      if (this.crowdBuffer) break;
+      jobs.push(
+        load(url)
+          .then((buf) => {
+            this.crowdBuffer = this.crowdBuffer || buf;
           })
           .catch(() => {}),
       );
@@ -90,6 +104,34 @@ export class AudioManager {
     src.start();
     this.bgmSource = src;
     this.bgmGain = g;
+  }
+
+  // 人群倒计时人声（同步 BGM）：整段播放一次，与烟花发射/爆炸音效叠加，不循环
+  startCrowd() {
+    this.stopCrowd();
+    if (!this.ctx || !this.crowdBuffer) return;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this.crowdBuffer;
+    const g = this.ctx.createGain();
+    g.gain.value = this.crowdVolume;
+    src.onended = () => {
+      if (this.crowdSource === src) this.crowdSource = null;
+      src.disconnect();
+      g.disconnect();
+    };
+    src.connect(g).connect(this.master);
+    src.start();
+    this.crowdSource = src;
+  }
+
+  stopCrowd() {
+    if (!this.crowdSource) return;
+    try {
+      this.crowdSource.stop();
+    } catch {
+      /* ignore */
+    }
+    this.crowdSource = null;
   }
 
   // 火箭升空音效：按火箭飞行时长 dur 缩放播放速率，并在到达顶点时淡出，避免拖过爆炸声

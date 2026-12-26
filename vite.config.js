@@ -29,13 +29,16 @@ function scanAssets() {
   const audio = listFiles(path.join(publicDir, 'audio'), AUDIO_EXT);
   const url = (f) => `/audio/${encodeURIComponent(f)}`;
   const isBgm = (f) => /^bgm/i.test(f);
-  const isLaunch = (f) => !isBgm(f) && /^launch/i.test(f);
+  const isCrowd = (f) => /^crowd/i.test(f);
+  const isLaunch = (f) => !isBgm(f) && !isCrowd(f) && /^launch/i.test(f);
   return {
     photos,
     bgm: audio.filter(isBgm).map(url),
+    // 人群倒计时人声（crowd*）：单独作为同步 BGM 播放，不混进爆炸音效池
+    crowd: audio.filter(isCrowd).map(url),
     launches: audio.filter(isLaunch).map(url),
     // 其余音频（如 fireworks*.mp3）都当作爆炸音效
-    booms: audio.filter((f) => !isBgm(f) && !isLaunch(f)).map(url),
+    booms: audio.filter((f) => !isBgm(f) && !isCrowd(f) && !isLaunch(f)).map(url),
   };
 }
 

@@ -8,8 +8,9 @@ import { createWorld } from './world.js';
 import { RocketSystem } from './fireworks/RocketSystem.js';
 import { FireworkSystem, AMBIENT_PALETTE } from './fireworks/FireworkSystem.js';
 import { AudioManager } from './audio.js';
+import { ScreenRecorder } from './recorder.js';
 import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
-import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, PHOTO_SLOTS, PHOTO_REVEAL } from './config.js';
+import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, PHOTO_SLOTS, PHOTO_REVEAL, CROWD_BGM } from './config.js';
 
 // ---------- 渲染器 / 相机 / 后期 ----------
 const canvas = document.getElementById('scene');
@@ -32,7 +33,7 @@ composer.addPass(new OutputPass());
 
 // ---------- 世界 / 烟花系统 / 音频 ----------
 const world = createWorld(scene);
-const audio = new AudioManager({ bgm: assets.bgm, booms: assets.booms, launches: assets.launches });
+const audio = new AudioManager({ bgm: assets.bgm, crowd: assets.crowd, booms: assets.booms, launches: assets.launches });
 const rockets = new RocketSystem(scene);
 const fireworks = new FireworkSystem(scene, rockets, audio, world);
 audio.init();
@@ -128,6 +129,11 @@ let sheepList = [];
 
 const introEl = document.getElementById('intro');
 const startBtn = document.getElementById('startBtn');
+const recordAskEl = document.getElementById('recordAsk');
+const recordYesBtn = document.getElementById('recordYes');
+const recordNoBtn = document.getElementById('recordNo');
+const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
+let recordQuality = 'hd';
 const replayBtn = document.getElementById('replayBtn');
 const toastEl = document.getElementById('toast');
 const photoCards = [
@@ -142,6 +148,11 @@ function showToast(text, ms = 4500) {
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
 }
+
+const recorder = new ScreenRecorder({
+  onSaved: (name) => showToast(`录屏已保存：${name}`, 5600),
+  onFail: (text) => showToast(text, 4800),
+});
 
 function shuffle(arr) {
   const a = arr.slice();
@@ -248,32 +259,36 @@ function startShow() {
     }
   };
 
-  // 0. 氛围开场：倒计时两侧的烟花
-  at(0.15, () => fireworks.launchBurstShell('peony', v3([-42, 24, -74]), { palette: 'pink', launchDur: 0.8, power: 0.78 }));
-  at(1.35, () => fireworks.launchBurstShell('glitter', v3([42, 28, -80]), { palette: 'purple', launchDur: 0.8, power: 0.7 }));
-  at(2.55, () => fireworks.launchBurstShell('willow', v3([-36, 32, -80]), { palette: 'gold', launchDur: 0.82, power: 0.8 }));
-  at(3.7, () => fireworks.launchBurstShell('glitter', v3([38, 24, -72]), { palette: 'blue', launchDur: 0.78, power: 0.66 }));
-  at(4.45, () => fireworks.launchBurstShell('cascade', v3([44, 30, -82]), { palette: 'violet', launchDur: 0.82, power: 0.76 }));
+  // 0. 人群倒计时人声 BGM：到点整段播放，倒计时数字与“新年快乐”烟花按其人声节点发射
+  at(CROWD_BGM.startAt, () => audio.startCrowd());
 
-  // 1. 倒计时 3 → 2 → 1
+  // 0.1 氛围开场：倒计时两侧的烟花（错开数字起爆时刻，免得盖住人群喊数）
+  const [c3, c2] = TIMELINE.countdownLaunches;
+  at(0.05, () => fireworks.launchBurstShell('peony', v3([-42, 24, -74]), { palette: 'pink', launchDur: 0.62, power: 0.72 }));
+  at(c3 + 0.9, () => fireworks.launchBurstShell('willow', v3([-36, 32, -80]), { palette: 'gold', launchDur: 0.78, power: 0.78 }));
+  at(c2 + 0.88, () => fireworks.launchBurstShell('glitter', v3([42, 28, -78]), { palette: 'blue', launchDur: 0.72, power: 0.68 }));
+
+  // 1. 倒计时 3 → 2 → 1（起爆对齐人群喊声，图案在喊声最响时成形）
   ['3', '2', '1'].forEach((d, i) => {
     at(TIMELINE.countdownLaunches[i], () => {
       fireworks.launchShapeShell(patterns[d], v3(POS.digit), COUNTDOWN_SHELL);
     });
   });
 
-  // 2. “2027” / “新年快乐” 两行 + 全程低空连发、两侧大烟花陪衬
-  at(5.0, () => fireworks.setAmbientInterval(0.9, 1.9));
-  at(TIMELINE.line1Launch, () => fireworks.launchShapeShell(patterns.line1, v3(POS.line1), TEXT_SHELL_A));
+  // 2. “2027” / “新年快乐” 两行（成形落在人群喊出“新年快乐”前后） + 全程低空连发、两侧大烟花陪衬
+  const L1 = TIMELINE.line1Launch;
+  at(L1 - 0.15, () => fireworks.setAmbientInterval(0.9, 1.9));
+  at(L1, () => fireworks.launchShapeShell(patterns.line1, v3(POS.line1), TEXT_SHELL_A));
   at(TIMELINE.line2Launch, () => fireworks.launchShapeShell(patterns.line2, v3(POS.line2), TEXT_SHELL_B));
-  at(5.65, () => fireworks.launchBurstShell('dahlia', v3([44, 30, -78]), { palette: 'violet', launchDur: 0.82, power: 0.86 }));
-  at(6.75, () => fireworks.launchBurstShell('peony', v3([-46, 26, -74]), { palette: 'pink', launchDur: 0.82, power: 0.82 }));
-  at(7.85, () => fireworks.launchBurstShell('glitter', v3([48, 34, -84]), { palette: 'blue', launchDur: 0.82, power: 0.72 }));
-  at(9.0, () => fireworks.launchBurstShell('dahlia', v3([-40, 32, -82]), { palette: 'gold', launchDur: 0.82, power: 0.86 }));
-  barrage(5.45, 9.95, 0.55);
+  at(L1 + 0.5, () => fireworks.launchBurstShell('dahlia', v3([44, 30, -78]), { palette: 'violet', launchDur: 0.82, power: 0.86 }));
+  at(L1 + 1.6, () => fireworks.launchBurstShell('peony', v3([-46, 26, -74]), { palette: 'pink', launchDur: 0.82, power: 0.82 }));
+  at(L1 + 2.7, () => fireworks.launchBurstShell('glitter', v3([48, 34, -84]), { palette: 'blue', launchDur: 0.82, power: 0.72 }));
+  at(L1 + 3.85, () => fireworks.launchBurstShell('dahlia', v3([-40, 32, -82]), { palette: 'gold', launchDur: 0.82, power: 0.86 }));
+  barrage(L1 + 0.3, L1 + 4.8, 0.55);
 
-  // 3. 三只蹦跳小羊（各自配色 / 大小）+ 两侧烟花
-  at(10.0, () => fireworks.setAmbientInterval(0.85, 1.8));
+  // 3. 三只蹦跳小羊（各自配色 / 大小）+ 两侧烟花；在人声欢呼收尾时升起、人声落定后成形
+  const S0 = TIMELINE.sheepLaunches[0];
+  at(S0 - 0.15, () => fireworks.setAmbientInterval(0.85, 1.8));
   SHEEP.variants.forEach((v, i) => {
     at(TIMELINE.sheepLaunches[i], () => {
       fireworks.launchShapeShell(sheepPatterns[i], v3(v.pos), {
@@ -283,11 +298,11 @@ function startShow() {
       });
     });
   });
-  at(11.0, () => fireworks.launchBurstShell('peony', v3([44, 26, -78]), { palette: 'pink', launchDur: 0.82, power: 0.8 }));
-  at(12.2, () => fireworks.launchBurstShell('glitter', v3([-46, 32, -82]), { palette: 'blue', launchDur: 0.82, power: 0.7 }));
-  at(13.6, () => fireworks.launchBurstShell('cascade', v3([42, 30, -76]), { palette: 'purple', launchDur: 0.82, power: 0.86 }));
-  at(14.8, () => fireworks.launchBurstShell('willow', v3([-36, 34, -80]), { palette: 'gold', launchDur: 0.82, power: 0.85 }));
-  barrage(10.45, 15.05, 0.6);
+  at(S0 + 0.85, () => fireworks.launchBurstShell('peony', v3([44, 26, -78]), { palette: 'pink', launchDur: 0.82, power: 0.8 }));
+  at(S0 + 2.05, () => fireworks.launchBurstShell('glitter', v3([-46, 32, -82]), { palette: 'blue', launchDur: 0.82, power: 0.7 }));
+  at(S0 + 3.45, () => fireworks.launchBurstShell('cascade', v3([42, 30, -76]), { palette: 'purple', launchDur: 0.82, power: 0.86 }));
+  at(S0 + 4.65, () => fireworks.launchBurstShell('willow', v3([-36, 34, -80]), { palette: 'gold', launchDur: 0.82, power: 0.85 }));
+  barrage(S0 + 0.3, S0 + 4.9, 0.6);
 
   // 4. 终章引子：金色慧星从海平线升起，在最高处炸开大花
   at(TIMELINE.cometLaunch, () => {
@@ -381,15 +396,47 @@ function startShow() {
   });
   at(lastLaunch + TIMELINE.finaleReplayDelay, () => {
     replayBtn.hidden = false;
+    recorder.stop();
   });
 
   events.sort((a, b) => a.t - b.t);
 }
 
-startBtn.addEventListener('click', () => {
+function beginShow() {
   introEl.classList.add('hidden');
+  recordAskEl.classList.add('hidden');
   audio.unlock();
   startShow();
+}
+
+startBtn.addEventListener('click', () => {
+  if (ScreenRecorder.supported()) recordAskEl.classList.remove('hidden');
+  else beginShow();
+});
+
+recordNoBtn.addEventListener('click', () => {
+  beginShow();
+});
+
+qualityBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    recordQuality = btn.dataset.quality || 'hd';
+    qualityBtns.forEach((b) => {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  });
+});
+
+recordYesBtn.addEventListener('click', async () => {
+  recordYesBtn.disabled = true;
+  recordNoBtn.disabled = true;
+  const ok = await recorder.start(recordQuality);
+  recordYesBtn.disabled = false;
+  recordNoBtn.disabled = false;
+  beginShow();
+  if (!ok) showToast('未开启录屏，直接开始播放', 4200);
 });
 
 replayBtn.addEventListener('click', () => {

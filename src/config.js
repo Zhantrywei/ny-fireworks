@@ -57,14 +57,43 @@ export const SHEEP = {
   phases: [0, 0.7, 1.4],
 };
 
-// 时间轴（相对点击“开始”的秒数，均为烟花弹发射时刻）
+// 人群倒计时人声（public/audio/crowd_*.wav）：作为同步 BGM 整段播放，烟花发射/爆炸音效保持不变
+// cues 为音频内的人声时间节点（秒，按波形能量包络测得）：三(0.68) 二(2.00) 一(3.25) 新年快乐(4.18)，之后欢呼到约 8.9s
+export const CROWD_BGM = {
+  startAt: 0.8, // 相对点击“开始”的播放时刻
+  cues: { three: 0.68, two: 2.0, one: 3.25, happy: 4.18 },
+};
+
+// 发射到图案成形所需时长（秒），需与 main.js 中 COUNTDOWN_SHELL / TEXT_SHELL 的 launchDur 及 SHAPE 的 converge 参数一致
+const DIGIT_LAUNCH_DUR = 0.74;
+const TEXT_LAUNCH_DUR = 0.78;
+const TEXT_CONVERGE_DUR = 0.16 + 0.82; // convergeStart + convergeDur
+// 数字起爆比人声喊出该数字早 0.55s：成形（起爆后约 0.72~0.86s）正好落在喊声最响处，消散在下一声喊出之前
+const DIGIT_BOOM_EARLY = 0.55;
+// “2027 / 新年快乐” 分别在人群喊出“新年快乐”后 0.13s / 0.53s 完全成形（落在喊词与欢呼峰值上）
+const LINE1_FORM_AFTER_HAPPY = 0.13;
+const LINE2_FORM_AFTER_HAPPY = 0.53;
+
+const round2 = (n) => Math.round(n * 100) / 100;
+const { startAt: CROWD_START, cues: CUE } = CROWD_BGM;
+const countdownLaunches = [CUE.three, CUE.two, CUE.one].map((t) =>
+  round2(CROWD_START + t - DIGIT_BOOM_EARLY - DIGIT_LAUNCH_DUR),
+);
+const textLaunch = (formAfterHappy) =>
+  round2(CROWD_START + CUE.happy + formAfterHappy - TEXT_LAUNCH_DUR - TEXT_CONVERGE_DUR);
+const line1Launch = textLaunch(LINE1_FORM_AFTER_HAPPY);
+const line2Launch = textLaunch(LINE2_FORM_AFTER_HAPPY);
+const sheepStart = round2(line2Launch + 4.6);
+const cometLaunch = round2(sheepStart + 5.2);
+
+// 时间轴（相对点击“开始”的秒数，均为烟花弹发射时刻；倒计时与祝福语由 CROWD_BGM 的人声节点反推）
 export const TIMELINE = {
-  countdownLaunches: [0.55, 1.8, 3.05],
-  line1Launch: 5.15,
-  line2Launch: 5.55,
-  sheepLaunches: [10.15, 10.28, 10.41],
-  cometLaunch: 15.35,
-  finaleLaunch: 17.6,
+  countdownLaunches, // 0.19 / 1.51 / 2.76
+  line1Launch, // 3.35
+  line2Launch, // 3.75
+  sheepLaunches: [sheepStart, round2(sheepStart + 0.13), round2(sheepStart + 0.26)], // 8.35 / 8.48 / 8.61
+  cometLaunch, // 13.55
+  finaleLaunch: round2(cometLaunch + 2.25), // 15.8
   finaleStagger: 4.1, // 相邻两张照片的发射间隔
   finaleClosingDelay: 4.9, // 最后一张照片发射后多久开始收尾齐放
   finaleReplayDelay: 9.0, // 最后一张照片发射后多久出现重播按钮
