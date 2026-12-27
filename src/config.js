@@ -106,6 +106,12 @@ export const BGM = {
   fadeOut: 1.5,
 };
 
+// 录屏结尾：停在最后一帧渐暗到黑屏的时长（秒）与全黑保持时长（秒，确保末尾编码进黑帧）；duration 设为 0 关闭
+export const RECORD_FADE = {
+  duration: 1.5,
+  holdBlack: 0.2,
+};
+
 // 节拍烟花：跟随 src/beats.json 的拍点发射，发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍每 4 拍加大）
 export const BEAT_FIREWORKS = {
   enabled: true,
@@ -139,11 +145,106 @@ export const FINALE_PHOTO_COUNT = 0;
 // 终章照片顺序：'name' 按文件名自然排序（P-1、P-2、…、P-16）；'random' 每次播放/重播随机洗牌
 export const FINALE_PHOTO_ORDER = 'name';
 
-// 终章照片：每屏左右两张并排、带轻微倾斜（CSS 卡片位置/角度见 style.css 的 .photo-card.left / .right）
+// 终章照片：横屏左右两张并排、竖屏上下两张堆叠；带轻微倾斜（位置/尺寸/烟花坐标见下方 LAYOUTS）
 export const PHOTO_SLOTS = [
   { pos: [-14, 19.5, -8] },
   { pos: [14, 19.5, -8] },
 ];
 
-// 照片弹出时的烟花：金色大花在相框后方炸开；sideDelay 为同屏右侧照片比左侧晚发射的秒数（左右轮流打）
+// 照片卡片样式比例（相对舞台短边，CSS 与录制合成画布共用，保证预览与成片一致）
+export const PHOTO_CARD_STYLE = {
+  pad: 0.0055,
+  radiusOuter: 0.026,
+  radiusInner: 0.0205,
+  shadowGlow: 0.018,
+  shadowWide: 0.07,
+  shadowDark: 0.045,
+  shadowOffset: 0.016,
+};
+
+// 照片弹出时的烟花：金色大花在相框后方炸开；sideDelay 为同屏第二张照片比第一张晚发射的秒数（横屏先左后右，竖屏先上后下）
 export const PHOTO_REVEAL = { type: 'grand', palette: 'gold', power: 1.0, launchDur: 0.85, sideDelay: 0.55 };
+
+// 横屏 / 竖屏两套演出布局：按打开时的屏幕方向自动选择（竖屏额外有 9:16 舞台与竖屏录制档位）
+export const LAYOUTS = {
+  landscape: {
+    key: 'landscape',
+    stageAspect: 16 / 9,
+    burstXScale: 1, // 非文字/照片烟花横向坐标缩放（竖屏收窄到画面中间）
+    textStyle: TEXT_STYLE,
+    pos: POS,
+    sheep: SHEEP,
+    photo: {
+      cards: [
+        { left: 0.295, top: 0.39, tilt: -5 },
+        { left: 0.705, top: 0.41, tilt: 5 },
+      ],
+      solo: null, // 单张时是否居中（横屏保持靠左）
+      slots: [
+        [-14, 19.5, -8],
+        [14, 19.5, -8],
+      ],
+      soloSlot: null,
+      fallbackShells: [
+        [-15, 20, -11],
+        [0, 22.5, -14],
+        [15, 17, -5],
+      ],
+      maxW: 0.33,
+      maxH: 0.64,
+      revealScale: 1,
+    },
+    beat: BEAT_FIREWORKS,
+    ambientMax: 10,
+    closingAmbientMax: 12,
+    postAmbientMax: 6,
+  },
+  portrait: {
+    key: 'portrait',
+    stageAspect: 9 / 16,
+    burstXScale: 0.24,
+    textStyle: {
+      ...TEXT_STYLE,
+      countdown: { ...TEXT_STYLE.countdown, targetHeight: 16.0, maxWidth: 11.0 },
+      line1: { ...TEXT_STYLE.line1, targetHeight: 6.2, maxWidth: 17.2 },
+      line2: { ...TEXT_STYLE.line2, targetHeight: 6.0, maxWidth: 17.2 },
+    },
+    pos: {
+      digit: [0, 19.5, -12],
+      line1: [0, 23.0, -12],
+      line2: [0, 14.6, -12],
+    },
+    sheep: {
+      ...SHEEP,
+      variants: [
+        { ...SHEEP.variants[0], targetHeight: 6.0, maxWidth: 6.2, pos: [-5.0, 12.8, -9] },
+        { ...SHEEP.variants[1], targetHeight: 7.4, maxWidth: 7.6, pos: [0, 21.5, -11] },
+        { ...SHEEP.variants[2], targetHeight: 5.9, maxWidth: 6.1, pos: [5.0, 12.6, -8] },
+      ],
+    },
+    photo: {
+      cards: [
+        { left: 0.5, top: 0.265, tilt: -3 },
+        { left: 0.5, top: 0.735, tilt: 3 },
+      ],
+      solo: { left: 0.5, top: 0.5, tilt: 0 },
+      slots: [
+        [0, 23.5, -8],
+        [0, 8.0, -8],
+      ],
+      soloSlot: [0, 14, -8],
+      fallbackShells: [
+        [0, 25, -12],
+        [0, 15, -10],
+        [0, 20, -15],
+      ],
+      maxW: 0.78,
+      maxH: 0.38,
+      revealScale: 1,
+    },
+    beat: BEAT_FIREWORKS,
+    ambientMax: 7,
+    closingAmbientMax: 9,
+    postAmbientMax: 5,
+  },
+};

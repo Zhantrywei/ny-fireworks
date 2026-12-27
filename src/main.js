@@ -11,8 +11,29 @@ import { AudioManager } from './audio.js';
 import { CanvasRecorder, RECORD_PROFILES } from './recorder.js';
 import { StageCompositor } from './composite.js';
 import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
-import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, FINALE_PHOTO_ORDER, PHOTO_SLOTS, PHOTO_REVEAL, CROWD_BGM, BGM, BEAT_FIREWORKS } from './config.js';
+import { LAYOUTS, PHOTO_CARD_STYLE, TIMELINE, FINALE_PHOTO_COUNT, FINALE_PHOTO_ORDER, PHOTO_REVEAL, CROWD_BGM, BGM, RECORD_FADE } from './config.js';
 import beats from './beats.json';
+
+// ---------- 横竖屏布局状态 / 舞台 ----------
+const stageEl = document.getElementById('stage');
+const initialPortrait = window.innerHeight > window.innerWidth;
+let layoutKey = initialPortrait ? 'portrait' : 'landscape';
+let layout = LAYOUTS[layoutKey];
+let patterns = {};
+let sheepPatterns = [];
+const DPR_CAP = window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2;
+
+for (const [name, value] of Object.entries({
+  '--card-pad': PHOTO_CARD_STYLE.pad,
+  '--card-radius-outer': PHOTO_CARD_STYLE.radiusOuter,
+  '--card-radius-inner': PHOTO_CARD_STYLE.radiusInner,
+  '--card-shadow-glow': PHOTO_CARD_STYLE.shadowGlow,
+  '--card-shadow-wide': PHOTO_CARD_STYLE.shadowWide,
+  '--card-shadow-dark': PHOTO_CARD_STYLE.shadowDark,
+  '--card-shadow-offset': PHOTO_CARD_STYLE.shadowOffset,
+})) {
+  stageEl.style.setProperty(name, String(value));
+}
 
 // ---------- 渲染器 / 相机 / 后期 ----------
 const canvas = document.getElementById('scene');
@@ -53,30 +74,49 @@ let recordCss = { w: 1920, h: 1080 };
 let compositor = null;
 let audioMix = null;
 
+// 固定比例舞台（横屏 16:9 / 竖屏 9:16）在视口内等比缩放居中；同时刷新照片卡片 CSS 用的尺寸变量
+function layoutStageBox() {
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const aspect = layout.stageAspect;
+  let w;
+  let h;
+  if (vw / vh > aspect) {
+    h = vh;
+    w = vh * aspect;
+  } else {
+    w = vw;
+    h = vw / aspect;
+  }
+  stageEl.style.width = `${w}px`;
+  stageEl.style.height = `${h}px`;
+  stageEl.style.setProperty('--sw', `${w}px`);
+  stageEl.style.setProperty('--sh', `${h}px`);
+  stageEl.style.setProperty('--sm', `${Math.min(w, h)}px`);
+  return { w, h };
+}
+
 function updateViewport() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
-  renderer.setSize(w, h);
-  composer.setSize(w, h);
-  camera.aspect = w / h;
+  const box = layoutStageBox();
+  const pr = Math.min(window.devicePixelRatio || 1, DPR_CAP);
+  renderer.setPixelRatio(pr);
+  renderer.setSize(box.w, box.h, false);
+  composer.setPixelRatio(pr);
+  composer.setSize(box.w, box.h);
+  camera.aspect = layout.stageAspect;
   camera.updateProjectionMatrix();
   fireworks.setViewport(renderer.domElement.height, TAN_HALF_FOV);
   rockets.setViewport(renderer.domElement.height, TAN_HALF_FOV);
 }
-updateViewport();
-window.addEventListener('resize', () => {
-  // 录制期间固定 1920×1080 舞台，忽略全屏切换 / 窗口变化，避免画面尺寸突变
-  if (!recording) updateViewport();
-});
 
-// 画布流录制期间：3D 舞台按 prof.renderScale 倍渲染（1080p 档为 2x = 3840×2160，再缩到 1920×1080；2K 档为 2560×1440 原生），
-// 编码分辨率固定为档位输出尺寸，CSS 仍铺满窗口；全屏切换 / 窗口 resize 不会改动舞台尺寸
+// 画布流录制期间：3D 舞台按 prof.renderScale 倍渲染（横屏 1080p 档为 2x = 3840×2160，再缩到 1920×1080；竖屏档为原生渲染），
+// 编码分辨率固定为档位输出尺寸，CSS 仍铺满舞台；全屏切换 / 窗口 resize 不会改动舞台像素尺寸
 function applyRecordingStage(prof) {
   const rw = prof.width * prof.renderScale;
   const rh = prof.height * prof.renderScale;
   renderer.setPixelRatio(1);
   renderer.setSize(rw, rh, false);
-  // 画布 CSS 铺满视口（全屏后视口尺寸可能与窗口不同，不能沿用像素内联宽高）
+  // 画布 CSS 铺满舞台（全屏后视口尺寸可能与窗口不同，不能沿用像素内联宽高）
   canvas.style.width = '100%';
   canvas.style.height = '100%';
   composer.setPixelRatio(1);
@@ -89,6 +129,8 @@ function applyRecordingStage(prof) {
 
 function restoreStage() {
   recording = false;
+  recordFade = null;
+  if (compositor) compositor.clearFade();
   document.documentElement.classList.remove('recording');
   if (document.fullscreenElement && document.exitFullscreen) {
     try {
@@ -101,21 +143,25 @@ function restoreStage() {
     audioMix.release();
     audioMix = null;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, DPR_CAP));
   composer.setPixelRatio(renderer.getPixelRatio());
-  updateViewport();
+  if (showRunning) updateViewport();
+  else syncOrientation();
 }
 
-// ---------- 预生成文字 / 小羊粒子图案 ----------
-const textOpts = (opts) => ({ ...opts, fontStack: TEXT_STYLE.fontStack });
-const patterns = {
-  3: makeTextPattern('3', textOpts(TEXT_STYLE.countdown)),
-  2: makeTextPattern('2', textOpts(TEXT_STYLE.countdown)),
-  1: makeTextPattern('1', textOpts(TEXT_STYLE.countdown)),
-  line1: makeTextPattern('2027', textOpts(TEXT_STYLE.line1)),
-  line2: makeTextPattern('新年快乐', textOpts(TEXT_STYLE.line2)),
-};
-const sheepPatterns = SHEEP.variants.map((v) => makeSheepPattern({ ...SHEEP.pattern, ...v }));
+// ---------- 预生成文字 / 小羊粒子图案（随横竖屏布局重建） ----------
+function buildPatterns() {
+  const ts = layout.textStyle;
+  const fontStack = ts.fontStack;
+  patterns = {
+    3: makeTextPattern('3', { ...ts.countdown, fontStack }),
+    2: makeTextPattern('2', { ...ts.countdown, fontStack }),
+    1: makeTextPattern('1', { ...ts.countdown, fontStack }),
+    line1: makeTextPattern('2027', { ...ts.line1, fontStack }),
+    line2: makeTextPattern('新年快乐', { ...ts.line2, fontStack }),
+  };
+  sheepPatterns = layout.sheep.variants.map((v) => makeSheepPattern({ ...layout.sheep.pattern, ...v }));
+}
 
 // ---------- 照片预加载（public/photos） ----------
 // 按 assets.photos 的下标存放（vite 已按文件名自然排序），不受异步加载完成先后影响
@@ -186,6 +232,7 @@ let showRunning = false;
 let sheepList = [];
 let beatPlan = [];
 let beatNext = 0;
+let recordFade = null;
 
 const introEl = document.getElementById('intro');
 const startBtn = document.getElementById('startBtn');
@@ -196,12 +243,77 @@ const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
 let recordQuality = 'hd';
 const replayBtn = document.getElementById('replayBtn');
 const toastEl = document.getElementById('toast');
-// left/top 对应 style.css 里 .photo-card.left（29.5% / 39%）与 .right（70.5% / 41%），合成画布用它复刻 DOM 卡片位置
+// 照片卡片位置/倾斜由当前横竖屏布局写入（setCardPlacement），合成画布用同一组 left/top/tilt 复刻 DOM 卡片
 const photoCards = [
   { el: document.getElementById('photoCard0'), img: document.getElementById('photoImg0'), tilt: -5, left: 0.295, top: 0.39, state: null, vis: null },
   { el: document.getElementById('photoCard1'), img: document.getElementById('photoImg1'), tilt: 5, left: 0.705, top: 0.41, state: null, vis: null },
 ];
 let toastTimer = 0;
+
+const QUALITY_TEXT = {
+  landscape: {
+    hd: ['1080p 超采样', '60fps · 2x 渲染缩到 1080p（推荐）'],
+    qhd: ['2K 2560×1440', '60fps · 原生渲染 · 文件更大'],
+  },
+  portrait: {
+    hd: ['1080p 竖屏', '30fps · 1080×1920（推荐）'],
+    qhd: ['2K 竖屏', '30fps · 1440×2560 · 文件更大'],
+  },
+};
+
+function setCardPlacement(card, spec) {
+  card.left = spec.left;
+  card.top = spec.top;
+  card.tilt = spec.tilt;
+  card.el.style.left = `${spec.left * 100}%`;
+  card.el.style.top = `${spec.top * 100}%`;
+  card.el.style.setProperty('--tilt', `${spec.tilt}deg`);
+}
+
+function updateQualityLabels() {
+  const texts = QUALITY_TEXT[layoutKey];
+  for (const btn of qualityBtns) {
+    const text = texts[btn.dataset.quality];
+    if (!text) continue;
+    btn.querySelector('.q-name').textContent = text[0];
+    btn.querySelector('.q-meta').textContent = text[1];
+  }
+}
+
+function applyLayout(key) {
+  layoutKey = key;
+  layout = LAYOUTS[key];
+  document.documentElement.classList.toggle('portrait', key === 'portrait');
+  stageEl.style.setProperty('--card-max-w', String(layout.photo.maxW));
+  stageEl.style.setProperty('--card-max-h', String(layout.photo.maxH));
+  photoCards.forEach((card, i) => setCardPlacement(card, layout.photo.cards[i]));
+  buildPatterns();
+  fireworks.setHorizontalScale(layout.burstXScale);
+  updateQualityLabels();
+  updateViewport();
+}
+
+function syncOrientation() {
+  const want = window.innerHeight > window.innerWidth ? 'portrait' : 'landscape';
+  if (want !== layoutKey) applyLayout(want);
+  else updateViewport();
+}
+
+window.addEventListener('resize', () => {
+  if (recording) {
+    // 录制期间舞台保持档位方向与像素尺寸，只更新舞台在视口里的显示尺寸
+    const box = layoutStageBox();
+    recordCss = { w: box.w, h: box.h };
+    return;
+  }
+  if (showRunning) {
+    // 演出中锁定横竖屏布局，只调整舞台大小
+    updateViewport();
+    return;
+  }
+  syncOrientation();
+});
+applyLayout(layoutKey);
 
 function showToast(text, ms = 4500) {
   toastEl.textContent = text;
@@ -228,9 +340,11 @@ function shuffle(arr) {
 const v3 = (p) => new THREE.Vector3(p[0], p[1], p[2]);
 const pickPalette = () => AMBIENT_PALETTE[(Math.random() * AMBIENT_PALETTE.length) | 0];
 
-// ---------- 终章照片卡片（真实图片 + 圆角金边，DOM 叠加在画布上；每屏左右两张、带倾斜） ----------
-function showPhotoCard(i, item) {
+// ---------- 终章照片卡片（真实图片 + 圆角金边，DOM 叠加在画布上；横屏左右并排 / 竖屏上下堆叠） ----------
+function showPhotoCard(i, item, solo = false) {
   const c = photoCards[i];
+  const spec = solo && layout.photo.solo ? layout.photo.solo : layout.photo.cards[i];
+  setCardPlacement(c, spec);
   c.img.src = item.url;
   c.el.style.visibility = 'visible';
   c.state = { phase: 'in', age: 0 };
@@ -243,12 +357,13 @@ function hidePhotoCards() {
 }
 
 function resetPhotoCards() {
-  for (const c of photoCards) {
+  photoCards.forEach((c, i) => {
+    setCardPlacement(c, layout.photo.cards[i]);
     c.state = null;
     c.vis = null;
     c.el.style.visibility = 'hidden';
     c.el.style.opacity = '0';
-  }
+  });
 }
 
 function updatePhotoCards(dt) {
@@ -289,11 +404,13 @@ function updatePhotoCards(dt) {
 // 按 beats.json 生成节拍烟花排程：每拍都打、强拍每 4 拍加大；发射提前 launchDur 秒，让炸开时刻落在拍点上
 function buildBeatPlan(showEnd, closingAt) {
   const plan = [];
-  if (!BEAT_FIREWORKS.enabled) return plan;
-  const { strong, normal, closingAvoidBefore, closingAvoidAfter, endMargin } = BEAT_FIREWORKS;
+  const beatCfg = layout.beat;
+  if (!beatCfg.enabled) return plan;
+  const { strong, normal, closingAvoidBefore, closingAvoidAfter, endMargin } = beatCfg;
   const avoidFrom = closingAt - closingAvoidBefore;
   const avoidTo = closingAt + closingAvoidAfter;
   const randIn = ([a, b]) => a + Math.random() * (b - a);
+  const bx = layout.burstXScale;
   let strongIdx = 0;
   beats.beats_sec.forEach((time, i) => {
     if (time > showEnd - endMargin) return;
@@ -316,7 +433,7 @@ function buildBeatPlan(showEnd, closingAt) {
     plan.push({
       launchAt: time - cfg.launchDur,
       type,
-      pos: [side * randIn(cfg.x), randIn(cfg.y), randIn(cfg.z)],
+      pos: [side * randIn(cfg.x) * bx, randIn(cfg.y), randIn(cfg.z)],
       opts: { palette, launchDur: cfg.launchDur, power: cfg.power, scale: cfg.scale },
     });
   });
@@ -335,11 +452,12 @@ function updateBeatFireworks() {
 }
 
 function startShow() {
+  const L = layout;
   replayBtn.hidden = true;
   fireworks.clearShapes();
   fireworks.clearSmoke();
   resetPhotoCards();
-  fireworks.maxAmbient = 10;
+  fireworks.maxAmbient = L.ambientMax;
   rockets.clear();
   sheepList = [];
   beatPlan = [];
@@ -349,12 +467,15 @@ function startShow() {
   showT = 0;
   showRunning = true;
   showAnchored = audio.startBgm();
-  const beatMode = BEAT_FIREWORKS.enabled;
+  const beatMode = L.beat.enabled;
   // 节拍烟花接管背景节奏时关掉随机背景烟花，避免节奏被冲散
   fireworks.setAmbientEnabled(!beatMode);
   fireworks.setAmbientInterval(1.1, 2.3);
 
   const at = (t, fn) => events.push({ t, fn });
+  const burstX = L.burstXScale;
+  const burstPos = (p) => v3([p[0] * burstX, p[1], p[2]]);
+  const burst = (type, p, opts) => fireworks.launchBurstShell(type, burstPos(p), opts);
 
   // 低空连发的小烟花（两侧与岸边，多类型/多配色）
   const barrage = (from, to, step) => {
@@ -366,13 +487,13 @@ function startShow() {
         const pal = pickPalette();
         if (r < 0.32) {
           const p = [(Math.random() * 2 - 1) * 84, 2 + Math.random() * 3, -92 - Math.random() * 20];
-          fireworks.launchBurstShell('fountain', v3(p), { palette: pal, launchDur: 0.42, power: 0.55 });
+          burst('fountain', p, { palette: pal, launchDur: 0.42, power: 0.55 });
         } else if (r < 0.7) {
           const p = [side * (28 + Math.random() * 44), 12 + Math.random() * 16, -74 - Math.random() * 22];
-          fireworks.launchBurstShell('peony', v3(p), { palette: pal, launchDur: 0.62, power: 0.7 });
+          burst('peony', p, { palette: pal, launchDur: 0.62, power: 0.7 });
         } else {
           const p = [side * (28 + Math.random() * 44), 14 + Math.random() * 18, -76 - Math.random() * 22];
-          fireworks.launchBurstShell('glitter', v3(p), { palette: pal, launchDur: 0.6, power: 0.64 });
+          burst('glitter', p, { palette: pal, launchDur: 0.6, power: 0.64 });
         }
       });
     }
@@ -383,47 +504,47 @@ function startShow() {
 
   // 0.1 氛围开场：倒计时两侧的烟花（错开数字起爆时刻，免得盖住人群喊数）
   const [c3, c2] = TIMELINE.countdownLaunches;
-  at(0.05, () => fireworks.launchBurstShell('peony', v3([-42, 24, -74]), { palette: 'pink', launchDur: 0.62, power: 0.72 }));
-  at(c3 + 0.9, () => fireworks.launchBurstShell('willow', v3([-36, 32, -80]), { palette: 'gold', launchDur: 0.78, power: 0.78 }));
-  at(c2 + 0.88, () => fireworks.launchBurstShell('glitter', v3([42, 28, -78]), { palette: 'blue', launchDur: 0.72, power: 0.68 }));
+  at(0.05, () => burst('peony', [-42, 24, -74], { palette: 'pink', launchDur: 0.62, power: 0.72 }));
+  at(c3 + 0.9, () => burst('willow', [-36, 32, -80], { palette: 'gold', launchDur: 0.78, power: 0.78 }));
+  at(c2 + 0.88, () => burst('glitter', [42, 28, -78], { palette: 'blue', launchDur: 0.72, power: 0.68 }));
 
   // 1. 倒计时 3 → 2 → 1（起爆对齐人群喊声，图案在喊声最响时成形）
   ['3', '2', '1'].forEach((d, i) => {
     at(TIMELINE.countdownLaunches[i], () => {
-      fireworks.launchShapeShell(patterns[d], v3(POS.digit), COUNTDOWN_SHELL);
+      fireworks.launchShapeShell(patterns[d], v3(L.pos.digit), COUNTDOWN_SHELL);
     });
   });
 
   // 2. “2027” / “新年快乐” 两行（成形落在人群喊出“新年快乐”前后） + 全程低空连发、两侧大烟花陪衬
   const L1 = TIMELINE.line1Launch;
   at(L1 - 0.15, () => fireworks.setAmbientInterval(0.9, 1.9));
-  at(L1, () => fireworks.launchShapeShell(patterns.line1, v3(POS.line1), TEXT_SHELL_A));
-  at(TIMELINE.line2Launch, () => fireworks.launchShapeShell(patterns.line2, v3(POS.line2), TEXT_SHELL_B));
+  at(L1, () => fireworks.launchShapeShell(patterns.line1, v3(L.pos.line1), TEXT_SHELL_A));
+  at(TIMELINE.line2Launch, () => fireworks.launchShapeShell(patterns.line2, v3(L.pos.line2), TEXT_SHELL_B));
   if (!beatMode) {
-    at(L1 + 0.5, () => fireworks.launchBurstShell('dahlia', v3([44, 30, -78]), { palette: 'violet', launchDur: 0.82, power: 0.86 }));
-    at(L1 + 1.6, () => fireworks.launchBurstShell('peony', v3([-46, 26, -74]), { palette: 'pink', launchDur: 0.82, power: 0.82 }));
-    at(L1 + 2.7, () => fireworks.launchBurstShell('glitter', v3([48, 34, -84]), { palette: 'blue', launchDur: 0.82, power: 0.72 }));
-    at(L1 + 3.85, () => fireworks.launchBurstShell('dahlia', v3([-40, 32, -82]), { palette: 'gold', launchDur: 0.82, power: 0.86 }));
+    at(L1 + 0.5, () => burst('dahlia', [44, 30, -78], { palette: 'violet', launchDur: 0.82, power: 0.86 }));
+    at(L1 + 1.6, () => burst('peony', [-46, 26, -74], { palette: 'pink', launchDur: 0.82, power: 0.82 }));
+    at(L1 + 2.7, () => burst('glitter', [48, 34, -84], { palette: 'blue', launchDur: 0.82, power: 0.72 }));
+    at(L1 + 3.85, () => burst('dahlia', [-40, 32, -82], { palette: 'gold', launchDur: 0.82, power: 0.86 }));
     barrage(L1 + 0.3, L1 + 4.8, 0.55);
   }
 
   // 3. 三只蹦跳小羊（各自配色 / 大小）+ 两侧烟花；在人声欢呼收尾时升起、人声落定后成形
   const S0 = TIMELINE.sheepLaunches[0];
   at(S0 - 0.15, () => fireworks.setAmbientInterval(0.85, 1.8));
-  SHEEP.variants.forEach((v, i) => {
+  L.sheep.variants.forEach((v, i) => {
     at(TIMELINE.sheepLaunches[i], () => {
       fireworks.launchShapeShell(sheepPatterns[i], v3(v.pos), {
         ...SHEEP_SHELL,
         shape: { ...SHEEP_SHAPE, seed: 3000 + i * 97 },
-        onSpawn: (fw) => sheepList.push({ fw, phase: SHEEP.phases[i] }),
+        onSpawn: (fw) => sheepList.push({ fw, phase: L.sheep.phases[i] }),
       });
     });
   });
   if (!beatMode) {
-    at(S0 + 0.85, () => fireworks.launchBurstShell('peony', v3([44, 26, -78]), { palette: 'pink', launchDur: 0.82, power: 0.8 }));
-    at(S0 + 2.05, () => fireworks.launchBurstShell('glitter', v3([-46, 32, -82]), { palette: 'blue', launchDur: 0.82, power: 0.7 }));
-    at(S0 + 3.45, () => fireworks.launchBurstShell('cascade', v3([42, 30, -76]), { palette: 'purple', launchDur: 0.82, power: 0.86 }));
-    at(S0 + 4.65, () => fireworks.launchBurstShell('willow', v3([-36, 34, -80]), { palette: 'gold', launchDur: 0.82, power: 0.85 }));
+    at(S0 + 0.85, () => burst('peony', [44, 26, -78], { palette: 'pink', launchDur: 0.82, power: 0.8 }));
+    at(S0 + 2.05, () => burst('glitter', [-46, 32, -82], { palette: 'blue', launchDur: 0.82, power: 0.7 }));
+    at(S0 + 3.45, () => burst('cascade', [42, 30, -76], { palette: 'purple', launchDur: 0.82, power: 0.86 }));
+    at(S0 + 4.65, () => burst('willow', [-36, 34, -80], { palette: 'gold', launchDur: 0.82, power: 0.85 }));
     barrage(S0 + 0.3, S0 + 4.9, 0.6);
   }
 
@@ -432,12 +553,13 @@ function startShow() {
     fireworks.launchComet(v3([0, 43, -74]), { dur: 1.95, palette: 'gold', type: 'grand', power: 1.2 });
   });
 
-  // 5. 终章：照片每屏左右两张并排（带倾斜），左右轮流发射、逐屏轮换展示
+  // 5. 终章：照片每屏两张（横屏左右并排 / 竖屏上下堆叠，带倾斜），依次发射、逐屏轮换展示
   const F = TIMELINE.finaleLaunch;
   const orderedPhotos = photoImages.filter(Boolean);
-  const picks = FINALE_PHOTO_ORDER === 'random' ? shuffle(orderedPhotos) : orderedPhotos;
-  const want = FINALE_PHOTO_COUNT > 0 ? Math.min(FINALE_PHOTO_COUNT, picks.length) : picks.length;
-  const count = Math.min(want, picks.length);
+  const ordered = FINALE_PHOTO_ORDER === 'random' ? shuffle(orderedPhotos) : orderedPhotos;
+  const want = FINALE_PHOTO_COUNT > 0 ? Math.min(FINALE_PHOTO_COUNT, ordered.length) : ordered.length;
+  const picks = ordered.slice(0, want);
+  const count = picks.length;
   const rounds = Math.ceil(count / 2);
   let lastLaunch = F;
 
@@ -456,20 +578,23 @@ function startShow() {
     for (let r = 0; r < rounds; r++) {
       const roundT = F + r * TIMELINE.finaleStagger;
       lastLaunch = roundT;
+      const hasPair = !!picks[r * 2 + 1];
       for (let k = 0; k < 2; k++) {
         const item = picks[r * 2 + k];
         if (!item) break;
-        const slot = PHOTO_SLOTS[k];
+        const solo = !!L.photo.solo && !hasPair;
+        const slotPos = solo && L.photo.soloSlot ? L.photo.soloSlot : L.photo.slots[k];
         const launchT = roundT + k * PHOTO_REVEAL.sideDelay;
-        // 左右两张轮流发射：火箭升到相框位置炸开金色大花，随后照片卡片淡入
+        // 依次发射：火箭升到相框位置炸开金色大花，随后照片卡片淡入（奇数张最后一张居中）
         at(launchT, () =>
-          fireworks.launchBurstShell(PHOTO_REVEAL.type, v3(slot.pos), {
+          fireworks.launchBurstShell(PHOTO_REVEAL.type, v3(slotPos), {
             palette: PHOTO_REVEAL.palette,
             launchDur: PHOTO_REVEAL.launchDur,
             power: PHOTO_REVEAL.power,
+            scale: L.photo.revealScale || 1,
           }),
         );
-        at(launchT + PHOTO_REVEAL.launchDur, () => showPhotoCard(k, item));
+        at(launchT + PHOTO_REVEAL.launchDur, () => showPhotoCard(k, item, solo));
       }
       if (r < rounds - 1) at(roundT + TIMELINE.finaleStagger, () => hidePhotoCards());
       if (!beatMode) {
@@ -477,28 +602,24 @@ function startShow() {
         const [typeB, palB] = sideShells[(r + 3) % sideShells.length];
         const side = r % 2 === 0 ? -1 : 1;
         at(roundT + 1.55, () =>
-          fireworks.launchBurstShell(
-            typeA,
-            v3([side * (42 + (r % 3) * 3), 27 + (r % 4) * 2.5, -80 - (r % 2) * 5]),
-            { palette: palA, launchDur: 0.84, power: 0.84 },
-          ),
+          burst(typeA, [side * (42 + (r % 3) * 3), 27 + (r % 4) * 2.5, -80 - (r % 2) * 5], {
+            palette: palA,
+            launchDur: 0.84,
+            power: 0.84,
+          }),
         );
         at(roundT + 2.75, () =>
-          fireworks.launchBurstShell(
-            typeB,
-            v3([-side * (40 + ((r + 1) % 3) * 3), 31 + ((r + 2) % 3) * 2.5, -84 - (r % 2) * 3]),
-            { palette: palB, launchDur: 0.84, power: 0.76 },
-          ),
+          burst(typeB, [-side * (40 + ((r + 1) % 3) * 3), 31 + ((r + 2) % 3) * 2.5, -84 - (r % 2) * 3], {
+            palette: palB,
+            launchDur: 0.84,
+            power: 0.76,
+          }),
         );
       }
     }
   } else {
     at(TIMELINE.finaleLaunch, () => showToast('未在 public/photos 找到照片，终章用大烟花代替'));
-    const fallback = [
-      [-15, 20, -11],
-      [0, 22.5, -14],
-      [15, 17, -5],
-    ];
+    const fallback = L.photo.fallbackShells;
     fallback.forEach((p, i) => {
       at(TIMELINE.finaleLaunch + 0.55 + i * 0.3, () => fireworks.launchGrandShell(v3(p)));
     });
@@ -509,27 +630,44 @@ function startShow() {
   beatPlan = buildBeatPlan(lastLaunch + TIMELINE.finaleReplayDelay, C);
   beatNext = 0;
   at(C - 0.6, () => hidePhotoCards());
-  at(C, () => fireworks.launchBurstShell('grand', v3([0, 40, -76]), { palette: 'white', launchDur: 0.9, power: 1.3 }));
-  at(C + 0.25, () => fireworks.launchBurstShell('dahlia', v3([-40, 30, -78]), { palette: 'pink', launchDur: 0.86, power: 1.0 }));
-  at(C + 0.4, () => fireworks.launchBurstShell('cascade', v3([40, 30, -78]), { palette: 'purple', launchDur: 0.86, power: 1.0 }));
-  at(C + 0.65, () => fireworks.launchBurstShell('willow', v3([-46, 34, -84]), { palette: 'gold', launchDur: 0.88, power: 1.0 }));
-  at(C + 0.82, () => fireworks.launchBurstShell('glitter', v3([44, 35, -82]), { palette: 'blue', launchDur: 0.84, power: 0.9 }));
-  at(C + 1.05, () => fireworks.launchBurstShell('glitter', v3([0, 27, -70]), { palette: 'pink', launchDur: 0.82, power: 0.9 }));
-  at(C + 1.3, () => fireworks.launchBurstShell('peony', v3([-24, 38, -86]), { palette: 'gold', launchDur: 0.86, power: 0.92 }));
-  at(C + 1.45, () => fireworks.launchBurstShell('dahlia', v3([26, 38, -86]), { palette: 'violet', launchDur: 0.86, power: 0.96 }));
+  at(C, () => burst('grand', [0, 40, -76], { palette: 'white', launchDur: 0.9, power: 1.3 }));
+  at(C + 0.25, () => burst('dahlia', [-40, 30, -78], { palette: 'pink', launchDur: 0.86, power: 1.0 }));
+  at(C + 0.4, () => burst('cascade', [40, 30, -78], { palette: 'purple', launchDur: 0.86, power: 1.0 }));
+  at(C + 0.65, () => burst('willow', [-46, 34, -84], { palette: 'gold', launchDur: 0.88, power: 1.0 }));
+  at(C + 0.82, () => burst('glitter', [44, 35, -82], { palette: 'blue', launchDur: 0.84, power: 0.9 }));
+  at(C + 1.05, () => burst('glitter', [0, 27, -70], { palette: 'pink', launchDur: 0.82, power: 0.9 }));
+  at(C + 1.3, () => burst('peony', [-24, 38, -86], { palette: 'gold', launchDur: 0.86, power: 0.92 }));
+  at(C + 1.45, () => burst('dahlia', [26, 38, -86], { palette: 'violet', launchDur: 0.86, power: 0.96 }));
 
   at(C - 0.35, () => {
-    fireworks.maxAmbient = 12;
+    fireworks.maxAmbient = L.closingAmbientMax;
     fireworks.setAmbientInterval(0.55, 1.25);
   });
-  at(lastLaunch + TIMELINE.finaleReplayDelay, () => {
+  const finishEnding = () => {
     replayBtn.hidden = false;
     recorder.stop();
-    audio.fadeOutBgm(BGM.fadeOut);
     if (beatMode) {
       fireworks.setAmbientEnabled(true);
-      fireworks.maxAmbient = 6;
+      fireworks.maxAmbient = L.postAmbientMax;
       fireworks.setAmbientInterval(1.2, 2.6);
+    }
+  };
+  at(lastLaunch + TIMELINE.finaleReplayDelay, () => {
+    if (recording && compositor && RECORD_FADE.duration > 0) {
+      // 录屏结尾：冻结最后一帧渐暗到黑屏，保持黑帧后再停止录制并显示重播
+      recordFade = {
+        startMs: performance.now(),
+        durMs: RECORD_FADE.duration * 1000,
+        holdMs: RECORD_FADE.holdBlack * 1000,
+        snapped: false,
+        finished: false,
+        finish: finishEnding,
+      };
+      // 音乐淡出覆盖渐暗 + 黑屏保持全程，避免黑屏帧里音乐先停
+      audio.fadeOutBgm(RECORD_FADE.duration + RECORD_FADE.holdBlack);
+    } else {
+      finishEnding();
+      audio.fadeOutBgm(BGM.fadeOut);
     }
   });
 
@@ -567,10 +705,13 @@ qualityBtns.forEach((btn) => {
 recordYesBtn.addEventListener('click', async () => {
   recordYesBtn.disabled = true;
   recordNoBtn.disabled = true;
-  const prof = RECORD_PROFILES[recordQuality] || RECORD_PROFILES.hd;
+  // 按打开时的屏幕方向选择横屏或竖屏录制档位
+  const portraitRec = layoutKey === 'portrait';
+  const profKey = portraitRec ? (recordQuality === 'qhd' ? 'portraitQhd' : 'portraitHd') : recordQuality;
+  const prof = RECORD_PROFILES[profKey] || RECORD_PROFILES[portraitRec ? 'portraitHd' : 'hd'];
 
   // 全屏必须在点击手势内同步发起（隐藏鼠标天然成立：画布流本来就不含鼠标）；
-  // 先锁住录制舞台，全屏切换引发的 resize 不会改动舞台尺寸
+  // 先锁住录制舞台，全屏切换引发的 resize 不会改动舞台像素尺寸
   recording = true;
   let fsReq = null;
   try {
@@ -583,13 +724,14 @@ recordYesBtn.addEventListener('click', async () => {
     try {
       await fsReq;
     } catch {
-      /* 全屏不可用（如无头/被拒绝）时按当前窗口尺寸继续录制 */
+      /* 全屏不可用（如无头/被拒绝）时按当前舞台尺寸继续录制 */
     }
   }
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
   document.documentElement.classList.add('recording');
-  recordCss = { w: window.innerWidth || prof.width, h: window.innerHeight || prof.height };
+  const box = layoutStageBox();
+  recordCss = { w: box.w || prof.width, h: box.h || prof.height };
   if (!compositor || compositor.width !== prof.width || compositor.height !== prof.height) {
     compositor = new StageCompositor(prof.width, prof.height);
   }
@@ -604,6 +746,7 @@ recordYesBtn.addEventListener('click', async () => {
 });
 
 replayBtn.addEventListener('click', () => {
+  if (!recording) syncOrientation();
   startShow();
 });
 
@@ -637,17 +780,36 @@ function frame(now) {
   updatePhotoCards(dt);
 
   // 小羊蹦跳：起跳拉伸、落地压扁
+  const sheepCfg = layout.sheep;
   for (const s of sheepList) {
     if (!s.fw.alive) continue;
     const t = s.fw.time;
-    const b = Math.abs(Math.sin(SHEEP.omega * t + s.phase));
-    s.fw.uniforms.uBounce.value = b * SHEEP.bounceAmp;
+    const b = Math.abs(Math.sin(sheepCfg.omega * t + s.phase));
+    s.fw.uniforms.uBounce.value = b * sheepCfg.bounceAmp;
     const sy = 0.88 + 0.17 * b;
     s.fw.uniforms.uScale.value.set(1 + (1 - sy) * 0.75, sy, 1);
   }
 
   composer.render();
-  if (recording && compositor) compositor.draw(renderer.domElement, photoCards, recordCss.w, recordCss.h);
+  if (recording && compositor) {
+    if (recordFade) {
+      if (!recordFade.snapped) {
+        compositor.draw(renderer.domElement, photoCards, recordCss.w, recordCss.h, layout.photo);
+        compositor.snapshot();
+        recordFade.snapped = true;
+        recordFade.startMs = now;
+      }
+      const elapsed = Math.max(0, now - recordFade.startMs);
+      const alpha = recordFade.durMs > 0 ? Math.min(1, elapsed / recordFade.durMs) : 1;
+      compositor.drawFade(alpha);
+      if (!recordFade.finished && elapsed >= recordFade.durMs + recordFade.holdMs) {
+        recordFade.finished = true;
+        recordFade.finish();
+      }
+    } else {
+      compositor.draw(renderer.domElement, photoCards, recordCss.w, recordCss.h, layout.photo);
+    }
+  }
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

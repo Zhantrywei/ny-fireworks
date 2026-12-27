@@ -1,5 +1,7 @@
 // 录制合成画布：画布流的视频只包含 canvas，不包含叠加在上面的 DOM 照片卡片，
 // 所以每帧把 WebGL 画面画进 2D 合成画布后，再按 .photo-card 的样式/位置/倾斜/缩放/透明度把照片卡片画一遍
+import { PHOTO_CARD_STYLE } from './config.js';
+
 const CARD_BG_STOPS = [
   [0, '#fff8e2'],
   [0.36, '#ffd892'],
@@ -21,13 +23,14 @@ export class StageCompositor {
     this.canvas.width = width;
     this.canvas.height = height;
     this.ctx = this.canvas.getContext('2d', { alpha: false });
+    this.fadeSnap = null;
     // 3D 舞台按 2x 渲染时这里缩小到 1920×1080，高质量重采样让粒子/泛光更细腻
     this.ctx.imageSmoothingEnabled = true;
     this.ctx.imageSmoothingQuality = 'high';
   }
 
-  // source：WebGL 画布；cards：photoCards（含 left/top/tilt/img/vis）；cssW/cssH：录制时页面的 CSS 视口尺寸
-  draw(source, cards, cssW, cssH) {
+  // source：WebGL 画布；cards：photoCards（含 left/top/tilt/img/vis）；cssW/cssH：录制时舞台的 CSS 尺寸；photo：当前布局的卡片尺寸上限
+  draw(source, cards, cssW, cssH, photo) {
     const ctx = this.ctx;
     const W = this.width;
     const H = this.height;
@@ -42,7 +45,7 @@ export class StageCompositor {
       if (!vis || vis.opacity <= 0.001) continue;
       const img = card.img;
       if (!img.complete || !img.naturalWidth || !img.naturalHeight) continue;
-      const cache = this.cardCache(card, cssW, cssH, fx, fy);
+      const cache = this.cardCache(card, cssW, cssH, fx, fy, photo);
       ctx.save();
       ctx.globalAlpha = Math.min(1, Math.max(0, vis.opacity));
       ctx.translate(card.left * W, card.top * H);
@@ -53,29 +56,58 @@ export class StageCompositor {
     }
   }
 
-  // 同一张照片的卡片内容（渐变金边 + 圆角照片 + 光晕/投影）缓存成离屏画布，换照片时重建
-  cardCache(card, cssW, cssH, fx, fy) {
+  // 录屏结尾：把当前合成画面冻结为快照，随后 drawFade 在快照上叠黑色遮罩渐暗
+  snapshot() {
+    if (!this.fadeSnap) {
+      this.fadeSnap = document.createElement('canvas');
+      this.fadeSnap.width = this.width;
+      this.fadeSnap.height = this.height;
+    }
+    const g = this.fadeSnap.getContext('2d', { alpha: false });
+    g.drawImage(this.canvas, 0, 0);
+  }
+
+  drawFade(alpha) {
+    if (!this.fadeSnap) return;
+    const ctx = this.ctx;
+    const a = Math.min(1, Math.max(0, alpha));
+    ctx.globalAlpha = 1;
+    ctx.drawImage(this.fadeSnap, 0, 0);
+    if (a > 0) {
+      ctx.fillStyle = `rgba(0, 0, 0, ${a})`;
+      ctx.fillRect(0, 0, this.width, this.height);
+    }
+  }
+
+  clearFade() {
+    this.fadeSnap = null;
+  }
+
+  // 同一张照片的卡片内容（渐变金边 + 圆角照片 + 光晕/投影）缓存成离屏画布，换照片或换横竖屏布局时重建
+  cardCache(card, cssW, cssH, fx, fy, photo) {
+    const metrics = photo || { maxW: 0.33, maxH: 0.64 };
     const img = card.img;
     const src = img.currentSrc || img.src;
-    const key = `${src}|${img.naturalWidth}x${img.naturalHeight}|${cssW}x${cssH}|${this.width}x${this.height}`;
+    const key = `${src}|${img.naturalWidth}x${img.naturalHeight}|${cssW}x${cssH}|${this.width}x${this.height}|${metrics.maxW}x${metrics.maxH}`;
     if (card._cache && card._cache.key === key) return card._cache;
 
     const k = (fx + fy) / 2;
-    // img：max-width 33vw / max-height 64vh，按原始宽高比缩小（不放大）
-    const maxW = 0.33 * cssW;
-    const maxH = 0.64 * cssH;
+    const smCss = Math.min(cssW, cssH);
+    // img：max-width/max-height 按布局比例限制（相对舞台宽/高），按原始宽高比缩小（不放大）
+    const maxW = metrics.maxW * cssW;
+    const maxH = metrics.maxH * cssH;
     const fit = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
     const imgW = img.naturalWidth * fit * fx;
     const imgH = img.naturalHeight * fit * fy;
 
-    const padX = 0.0055 * cssH * fx;
-    const padY = 0.0055 * cssH * fy;
+    const padX = PHOTO_CARD_STYLE.pad * smCss * fx;
+    const padY = PHOTO_CARD_STYLE.pad * smCss * fy;
     const cardW = imgW + 2 * padX;
     const cardH = imgH + 2 * padY;
-    const radiusOuterX = 0.026 * cssH * fx;
-    const radiusOuterY = 0.026 * cssH * fy;
-    const radiusInnerX = 0.0205 * cssH * fx;
-    const radiusInnerY = 0.0205 * cssH * fy;
+    const radiusOuterX = PHOTO_CARD_STYLE.radiusOuter * smCss * fx;
+    const radiusOuterY = PHOTO_CARD_STYLE.radiusOuter * smCss * fy;
+    const radiusInnerX = PHOTO_CARD_STYLE.radiusInner * smCss * fx;
+    const radiusInnerY = PHOTO_CARD_STYLE.radiusInner * smCss * fy;
 
     const margin = Math.ceil(0.1 * this.height);
     const c = document.createElement('canvas');
@@ -85,19 +117,19 @@ export class StageCompositor {
     g.translate(margin, margin);
 
     // box-shadow（CSS 模糊半径与 canvas shadowBlur 的 σ 定义一致，直接换算）
-    const shadowPass = (color, blurCss, offsetYvh) => {
+    const shadowPass = (color, blurLevel, offsetLevel) => {
       g.save();
       g.shadowColor = color;
-      g.shadowBlur = blurCss * cssH * k;
-      g.shadowOffsetY = offsetYvh * cssH * fy;
+      g.shadowBlur = blurLevel * smCss * k;
+      g.shadowOffsetY = offsetLevel * smCss * fy;
       g.fillStyle = '#000';
       roundRectPath(g, 0, 0, cardW, cardH, radiusOuterX, radiusOuterY);
       g.fill();
       g.restore();
     };
-    shadowPass('rgba(255, 232, 186, 0.6)', 0.018, 0);
-    shadowPass('rgba(255, 204, 138, 0.32)', 0.07, 0);
-    shadowPass('rgba(0, 0, 0, 0.55)', 0.045, 0.016);
+    shadowPass('rgba(255, 232, 186, 0.6)', PHOTO_CARD_STYLE.shadowGlow, 0);
+    shadowPass('rgba(255, 204, 138, 0.32)', PHOTO_CARD_STYLE.shadowWide, 0);
+    shadowPass('rgba(0, 0, 0, 0.55)', PHOTO_CARD_STYLE.shadowDark, PHOTO_CARD_STYLE.shadowOffset);
 
     // 145deg 渐变金边
     const rad = (145 * Math.PI) / 180;

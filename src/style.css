@@ -25,7 +25,22 @@ body {
   position: relative;
   width: 100vw;
   height: 100vh;
+  height: 100dvh;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
+  background: #02050d;
+}
+
+/* 固定比例舞台（横屏 16:9 / 竖屏 9:16），由 JS 按视口等比缩放居中，多余区域留黑边 */
+#stage {
+  position: relative;
+  flex: none;
+  width: 100vw;
+  height: 100vh;
+  overflow: hidden;
+  background: #02050d;
 }
 
 #scene {
@@ -42,44 +57,35 @@ html.recording * {
   cursor: none !important;
 }
 
-/* 终章照片卡片：每屏左右两张、带倾斜；真实图片 + 圆角 + 暖金边框与柔光 */
+/* 终章照片卡片：位置/倾斜内联设置（横屏左右并排、竖屏上下堆叠）；真实图片 + 圆角 + 暖金边框与柔光 */
+/* 尺寸比例相对舞台短边 --sm，与 composite.js 的录制合成保持一致 */
 .photo-card {
   position: absolute;
+  left: 50%;
+  top: 50%;
   z-index: 4;
-  padding: 0.55vh;
-  border-radius: 2.6vh;
+  padding: calc(var(--sm, 1080px) * var(--card-pad, 0.0055));
+  border-radius: calc(var(--sm, 1080px) * var(--card-radius-outer, 0.026));
   background: linear-gradient(145deg, #fff8e2 0%, #ffd892 36%, #fff3d6 68%, #ffc880 100%);
   box-shadow:
-    0 0 1.8vh rgba(255, 232, 186, 0.6),
-    0 0 7vh rgba(255, 204, 138, 0.32),
-    0 1.6vh 4.5vh rgba(0, 0, 0, 0.55);
+    0 0 calc(var(--sm, 1080px) * var(--card-shadow-glow, 0.018)) rgba(255, 232, 186, 0.6),
+    0 0 calc(var(--sm, 1080px) * var(--card-shadow-wide, 0.07)) rgba(255, 204, 138, 0.32),
+    0 calc(var(--sm, 1080px) * var(--card-shadow-offset, 0.016))
+      calc(var(--sm, 1080px) * var(--card-shadow-dark, 0.045)) rgba(0, 0, 0, 0.55);
   opacity: 0;
   visibility: hidden;
   pointer-events: none;
   will-change: transform, opacity;
-}
-
-.photo-card.left {
-  left: 29.5%;
-  top: 39%;
-  --tilt: -5deg;
-  transform: translate(-50%, -50%) rotate(var(--tilt));
-}
-
-.photo-card.right {
-  left: 70.5%;
-  top: 41%;
-  --tilt: 5deg;
-  transform: translate(-50%, -50%) rotate(var(--tilt));
+  transform: translate(-50%, -50%) rotate(var(--tilt, 0deg));
 }
 
 .photo-card img {
   display: block;
-  max-width: 33vw;
-  max-height: 64vh;
+  max-width: calc(var(--sw, 1920px) * var(--card-max-w, 0.33));
+  max-height: calc(var(--sh, 1080px) * var(--card-max-h, 0.64));
   width: auto;
   height: auto;
-  border-radius: 2.05vh;
+  border-radius: calc(var(--sm, 1080px) * var(--card-radius-inner, 0.0205));
   user-select: none;
   -webkit-user-drag: none;
 }
@@ -90,6 +96,8 @@ html.recording * {
   display: flex;
   align-items: center;
   justify-content: center;
+  padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) env(safe-area-inset-bottom, 0px)
+    env(safe-area-inset-left, 0px);
   background:
     radial-gradient(ellipse at 50% 42%, rgba(4, 10, 24, 0.08) 0%, rgba(2, 5, 14, 0.55) 70%, rgba(2, 5, 14, 0.82) 100%);
   transition: opacity 0.8s ease, visibility 0.8s ease;
@@ -145,6 +153,8 @@ html.recording * {
 .btn {
   font-family: var(--font-cute);
   cursor: pointer;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
   border: none;
   outline: none;
   color: #3a2418;
@@ -325,7 +335,7 @@ html.recording * {
 .btn.replay {
   position: absolute;
   left: 50%;
-  bottom: 34px;
+  bottom: 3.2%;
   transform: translateX(-50%);
   z-index: 12;
   font-size: 16px;
@@ -405,5 +415,191 @@ html.recording * {
   }
   to {
     opacity: 1;
+  }
+}
+
+/* 竖屏手机 / 窄屏：开场页与录屏弹窗改为单列布局，按钮更易点按 */
+@media (orientation: portrait), (max-width: 640px) {
+  .kicker {
+    margin-bottom: 12px;
+    font-size: 13px;
+    padding: 5px 14px;
+    letter-spacing: 0.24em;
+  }
+
+  .title {
+    font-size: clamp(40px, 12vw, 68px);
+    letter-spacing: 0.06em;
+  }
+
+  .subtitle {
+    margin: 14px 0 32px;
+    padding: 0 18px;
+    font-size: 14px;
+    letter-spacing: 0.08em;
+  }
+
+  .btn.primary {
+    font-size: 20px;
+    padding: 15px 46px;
+  }
+
+  .hint {
+    margin-top: 22px;
+    padding: 0 18px;
+    font-size: 12px;
+    letter-spacing: 0.08em;
+    text-align: center;
+  }
+
+  .record-card {
+    width: min(92vw, 430px);
+    max-width: 92vw;
+    max-height: 90dvh;
+    overflow-y: auto;
+    padding: 24px 20px 26px;
+    border-radius: 22px;
+    transform: none;
+  }
+
+  .record-title {
+    font-size: clamp(22px, 6.4vw, 30px);
+  }
+
+  .record-desc {
+    margin: 12px 0 18px;
+    font-size: 13px;
+    line-height: 1.75;
+  }
+
+  .record-desc br {
+    display: none;
+  }
+
+  .record-quality {
+    flex-direction: column;
+    align-items: stretch;
+    width: 100%;
+    gap: 10px;
+    margin-bottom: 18px;
+  }
+
+  .quality-opt {
+    min-width: 0;
+    width: 100%;
+    padding: 10px 12px 11px;
+  }
+
+  .quality-opt .q-name {
+    font-size: 16px;
+  }
+
+  .record-actions {
+    width: 100%;
+    gap: 10px;
+  }
+
+  .record-actions .btn {
+    width: 100%;
+    font-size: 16px;
+    padding: 12px 18px;
+  }
+
+  .btn.replay {
+    font-size: 15px;
+    padding: 10px 28px;
+  }
+
+  .toast {
+    bottom: calc(env(safe-area-inset-bottom, 0px) + 96px);
+    max-width: 86vw;
+    text-align: center;
+    white-space: normal;
+  }
+}
+
+/* 手机横屏（高度很小）：压缩开场页与录屏弹窗，避免内容溢出 */
+@media (orientation: landscape) and (max-height: 560px) {
+  .intro-inner {
+    transform: translateY(-2vh);
+    animation: none;
+  }
+
+  .kicker {
+    margin-bottom: 8px;
+    padding: 4px 14px;
+    font-size: 12px;
+  }
+
+  .title {
+    font-size: clamp(30px, 8vh, 46px);
+  }
+
+  .subtitle {
+    margin: 8px 0 16px;
+    font-size: 13px;
+  }
+
+  .btn.primary {
+    font-size: 17px;
+    padding: 10px 36px;
+  }
+
+  .hint {
+    margin-top: 12px;
+    font-size: 11px;
+  }
+
+  .record-card {
+    max-width: min(600px, 90vw);
+    max-height: 92dvh;
+    overflow-y: auto;
+    padding: 14px 24px 16px;
+    transform: none;
+  }
+
+  .record-kicker {
+    margin-bottom: 6px;
+    padding: 3px 12px;
+    font-size: 11px;
+  }
+
+  .record-title {
+    font-size: 20px;
+  }
+
+  .record-desc {
+    margin: 6px 0 10px;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
+  .record-quality {
+    margin-bottom: 10px;
+    gap: 8px;
+  }
+
+  .quality-opt {
+    min-width: 160px;
+    padding: 6px 12px 7px;
+  }
+
+  .quality-opt .q-name {
+    font-size: 14px;
+  }
+
+  .quality-opt .q-meta {
+    font-size: 11px;
+  }
+
+  .record-actions .btn {
+    font-size: 14px;
+    padding: 8px 22px;
+  }
+
+  .btn.replay {
+    bottom: 2.5%;
+    font-size: 13px;
+    padding: 8px 24px;
   }
 }

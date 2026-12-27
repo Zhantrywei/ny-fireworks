@@ -72,6 +72,7 @@ export class FireworkSystem {
     this.ambientTimer = 1.0;
     this.ambientEnabled = true;
     this.maxAmbient = 10;
+    this.xScale = 1; // 竖屏时收窄随机烟花横向范围，避免大量出画
     this.heightPx = 1080;
     this.tanHalfFov = Math.tan(THREE.MathUtils.degToRad(22.5));
     this.rand = mulberry32((Date.now() & 0xffffffff) || 1);
@@ -91,6 +92,10 @@ export class FireworkSystem {
 
   setAmbientEnabled(on) {
     this.ambientEnabled = on;
+  }
+
+  setHorizontalScale(scale) {
+    this.xScale = scale;
   }
 
   // 从海平线灯带处升起，并让弹道在画面上看起来是竖直的
@@ -190,9 +195,9 @@ export class FireworkSystem {
     if (r < 0.2) {
       // 岸边低空喷泉 / 花束
       type = 'fountain';
-      center = new THREE.Vector3((rand() * 2 - 1) * 82, 2 + rand() * 3.5, -92 - rand() * 22);
+      center = new THREE.Vector3((rand() * 2 - 1) * 82 * this.xScale, 2 + rand() * 3.5, -92 - rand() * 22);
     } else {
-      center = new THREE.Vector3((rand() * 2 - 1) * 60, 20 + rand() * 28, -68 - rand() * 26);
+      center = new THREE.Vector3((rand() * 2 - 1) * 60 * this.xScale, 20 + rand() * 28, -68 - rand() * 26);
       const t = rand();
       if (t < 0.44) type = 'peony';
       else if (t < 0.62) type = 'glitter';
@@ -254,7 +259,7 @@ export class FireworkSystem {
       sparkLife: [0.75, 1.7],
       sparkJitter: 1.35,
       sparkGravity: 1.1,
-      arcX: (this.rand() < 0.5 ? -1 : 1) * (9 + this.rand() * 5),
+      arcX: (this.rand() < 0.5 ? -1 : 1) * (9 + this.rand() * 5) * this.xScale,
       onDone: () => {
         this.audio.boom(power);
         const built = this.buildBurst(type, target, this.rand, palette);
