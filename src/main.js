@@ -8,7 +8,8 @@ import { createWorld } from './world.js';
 import { RocketSystem } from './fireworks/RocketSystem.js';
 import { FireworkSystem, AMBIENT_PALETTE } from './fireworks/FireworkSystem.js';
 import { AudioManager } from './audio.js';
-import { ScreenRecorder } from './recorder.js';
+import { CanvasRecorder, RECORDING } from './recorder.js';
+import { StageCompositor } from './composite.js';
 import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
 import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, PHOTO_SLOTS, PHOTO_REVEAL, CROWD_BGM } from './config.js';
 
@@ -39,6 +40,11 @@ const fireworks = new FireworkSystem(scene, rockets, audio, world);
 audio.init();
 
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+let recording = false;
+let recordCss = { w: RECORDING.width, h: RECORDING.height };
+let compositor = null;
+let audioMix = null;
+
 function updateViewport() {
   const w = window.innerWidth;
   const h = window.innerHeight;
@@ -50,7 +56,47 @@ function updateViewport() {
   rockets.setViewport(renderer.domElement.height, TAN_HALF_FOV);
 }
 updateViewport();
-window.addEventListener('resize', updateViewport);
+window.addEventListener('resize', () => {
+  // 录制期间固定 1920×1080 舞台，忽略全屏切换 / 窗口变化，避免画面尺寸突变
+  if (!recording) updateViewport();
+});
+
+// 画布流录制期间：3D 舞台按 renderScale 倍渲染（默认 2x = 3840×2160）再缩到 1920×1080，CSS 仍铺满窗口；
+// 编码分辨率固定 1920×1080，全屏切换 / 窗口 resize 不会改动舞台尺寸
+function applyRecordingStage() {
+  const rw = RECORDING.width * RECORDING.renderScale;
+  const rh = RECORDING.height * RECORDING.renderScale;
+  renderer.setPixelRatio(1);
+  renderer.setSize(rw, rh, false);
+  // 画布 CSS 铺满视口（全屏后视口尺寸可能与窗口不同，不能沿用像素内联宽高）
+  canvas.style.width = '100%';
+  canvas.style.height = '100%';
+  composer.setPixelRatio(1);
+  composer.setSize(rw, rh);
+  camera.aspect = RECORDING.width / RECORDING.height;
+  camera.updateProjectionMatrix();
+  fireworks.setViewport(rh, TAN_HALF_FOV);
+  rockets.setViewport(rh, TAN_HALF_FOV);
+}
+
+function restoreStage() {
+  recording = false;
+  document.documentElement.classList.remove('recording');
+  if (document.fullscreenElement && document.exitFullscreen) {
+    try {
+      document.exitFullscreen().catch(() => {});
+    } catch {
+      /* ignore */
+    }
+  }
+  if (audioMix) {
+    audioMix.release();
+    audioMix = null;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  composer.setPixelRatio(renderer.getPixelRatio());
+  updateViewport();
+}
 
 // ---------- 预生成文字 / 小羊粒子图案 ----------
 const textOpts = (opts) => ({ ...opts, fontStack: TEXT_STYLE.fontStack });
@@ -132,13 +178,12 @@ const startBtn = document.getElementById('startBtn');
 const recordAskEl = document.getElementById('recordAsk');
 const recordYesBtn = document.getElementById('recordYes');
 const recordNoBtn = document.getElementById('recordNo');
-const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
-let recordQuality = 'hd';
 const replayBtn = document.getElementById('replayBtn');
 const toastEl = document.getElementById('toast');
+// left/top 对应 style.css 里 .photo-card.left（29.5% / 39%）与 .right（70.5% / 41%），合成画布用它复刻 DOM 卡片位置
 const photoCards = [
-  { el: document.getElementById('photoCard0'), img: document.getElementById('photoImg0'), tilt: -5, state: null },
-  { el: document.getElementById('photoCard1'), img: document.getElementById('photoImg1'), tilt: 5, state: null },
+  { el: document.getElementById('photoCard0'), img: document.getElementById('photoImg0'), tilt: -5, left: 0.295, top: 0.39, state: null, vis: null },
+  { el: document.getElementById('photoCard1'), img: document.getElementById('photoImg1'), tilt: 5, left: 0.705, top: 0.41, state: null, vis: null },
 ];
 let toastTimer = 0;
 
@@ -149,9 +194,10 @@ function showToast(text, ms = 4500) {
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
 }
 
-const recorder = new ScreenRecorder({
+const recorder = new CanvasRecorder({
   onSaved: (name) => showToast(`录屏已保存：${name}`, 5600),
   onFail: (text) => showToast(text, 4800),
+  onEnd: () => restoreStage(),
 });
 
 function shuffle(arr) {
@@ -183,6 +229,7 @@ function hidePhotoCards() {
 function resetPhotoCards() {
   for (const c of photoCards) {
     c.state = null;
+    c.vis = null;
     c.el.style.visibility = 'hidden';
     c.el.style.opacity = '0';
   }
@@ -211,11 +258,13 @@ function updatePhotoCards(dt) {
       scale = 1 + 0.03 * e;
       if (k >= 1) {
         c.state = null;
+        c.vis = null;
         c.el.style.visibility = 'hidden';
         c.el.style.opacity = '0';
         continue;
       }
     }
+    c.vis = { opacity, scale };
     c.el.style.opacity = opacity.toFixed(3);
     c.el.style.transform = `translate(-50%, -50%) rotate(${c.tilt}deg) scale(${scale.toFixed(4)})`;
   }
@@ -410,7 +459,7 @@ function beginShow() {
 }
 
 startBtn.addEventListener('click', () => {
-  if (ScreenRecorder.supported()) recordAskEl.classList.remove('hidden');
+  if (CanvasRecorder.supported()) recordAskEl.classList.remove('hidden');
   else beginShow();
 });
 
@@ -418,25 +467,40 @@ recordNoBtn.addEventListener('click', () => {
   beginShow();
 });
 
-qualityBtns.forEach((btn) => {
-  btn.addEventListener('click', () => {
-    recordQuality = btn.dataset.quality || 'hd';
-    qualityBtns.forEach((b) => {
-      const on = b === btn;
-      b.classList.toggle('active', on);
-      b.setAttribute('aria-checked', on ? 'true' : 'false');
-    });
-  });
-});
-
 recordYesBtn.addEventListener('click', async () => {
   recordYesBtn.disabled = true;
   recordNoBtn.disabled = true;
-  const ok = await recorder.start(recordQuality);
+
+  // 全屏必须在点击手势内同步发起（隐藏鼠标天然成立：画布流本来就不含鼠标）；
+  // 先锁住录制舞台，全屏切换引发的 resize 不会改动 1920×1080
+  recording = true;
+  let fsReq = null;
+  try {
+    fsReq = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
+  } catch {
+    fsReq = null;
+  }
+  applyRecordingStage();
+  if (fsReq) {
+    try {
+      await fsReq;
+    } catch {
+      /* 全屏不可用（如无头/被拒绝）时按当前窗口尺寸继续录制 */
+    }
+  }
+  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+
+  document.documentElement.classList.add('recording');
+  recordCss = { w: window.innerWidth || RECORDING.width, h: window.innerHeight || RECORDING.height };
+  if (!compositor) compositor = new StageCompositor(RECORDING.width, RECORDING.height);
+  audioMix = audio.createRecordingStream();
+  const ok = recorder.start(compositor.canvas, audioMix);
+
+  if (!ok) restoreStage();
   recordYesBtn.disabled = false;
   recordNoBtn.disabled = false;
   beginShow();
-  if (!ok) showToast('未开启录屏，直接开始播放', 4200);
+  if (!ok) showToast('未能开启录屏，直接开始播放', 4200);
 });
 
 replayBtn.addEventListener('click', () => {
@@ -476,6 +540,7 @@ function frame(now) {
   }
 
   composer.render();
+  if (recording && compositor) compositor.draw(renderer.domElement, photoCards, recordCss.w, recordCss.h);
   requestAnimationFrame(frame);
 }
 requestAnimationFrame(frame);

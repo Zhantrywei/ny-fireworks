@@ -36,6 +36,12 @@ body {
   display: block;
 }
 
+/* 录制期间隐藏鼠标指针（画布流本身不含指针，这里让全屏观感也干净） */
+html.recording,
+html.recording * {
+  cursor: none !important;
+}
+
 /* 终章照片卡片：每屏左右两张、带倾斜；真实图片 + 圆角 + 暖金边框与柔光 */
 .photo-card {
   position: absolute;
@@ -224,65 +230,11 @@ body {
 }
 
 .record-desc {
-  margin: 16px 0 22px;
+  margin: 16px 0 26px;
   font-size: 15px;
   line-height: 1.9;
   letter-spacing: 0.05em;
   color: rgba(236, 240, 255, 0.78);
-}
-
-.record-quality {
-  display: flex;
-  gap: 12px;
-  justify-content: center;
-  margin: 0 0 24px;
-}
-
-.quality-opt {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 4px;
-  min-width: 190px;
-  padding: 10px 18px 11px;
-  font-family: var(--font-cute);
-  cursor: pointer;
-  color: rgba(236, 240, 255, 0.72);
-  background: rgba(18, 32, 60, 0.45);
-  border: 1px solid rgba(255, 216, 150, 0.24);
-  border-radius: 16px;
-  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
-}
-
-.quality-opt:hover {
-  background: rgba(26, 44, 78, 0.62);
-  border-color: rgba(255, 216, 150, 0.55);
-}
-
-.quality-opt .q-name {
-  font-size: 17px;
-  font-weight: 800;
-  letter-spacing: 0.08em;
-  color: #fff3d6;
-}
-
-.quality-opt .q-meta {
-  font-size: 12px;
-  letter-spacing: 0.05em;
-  opacity: 0.72;
-}
-
-.quality-opt.active {
-  color: #fff6ea;
-  background: linear-gradient(135deg, rgba(255, 233, 184, 0.2) 0%, rgba(255, 158, 201, 0.16) 100%);
-  border-color: #ffd98a;
-  box-shadow:
-    0 0 20px rgba(255, 190, 120, 0.24),
-    inset 0 0 0 1px rgba(255, 233, 184, 0.28);
-}
-
-.quality-opt.active .q-name {
-  color: #ffe9b8;
 }
 
 .record-actions {

@@ -91,6 +91,24 @@ export class AudioManager {
     this.startBgm();
   }
 
+  // 画布流录制的音轨：把总输出（BGM + 人声 + 升空/爆炸音效）接到 MediaStreamDestination，结束后 release 断开
+  createRecordingStream() {
+    if (!this.ctx || !this.master) return null;
+    const dest = this.ctx.createMediaStreamDestination();
+    this.master.connect(dest);
+    return {
+      stream: dest.stream,
+      release: () => {
+        try {
+          this.master.disconnect(dest);
+        } catch {
+          /* ignore */
+        }
+        for (const t of dest.stream.getTracks()) t.stop();
+      },
+    };
+  }
+
   startBgm() {
     if (!this.ctx || !this.bgmBuffer || this.bgmSource) return;
     const src = this.ctx.createBufferSource();
