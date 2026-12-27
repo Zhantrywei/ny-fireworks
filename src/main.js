@@ -11,7 +11,7 @@ import { AudioManager } from './audio.js';
 import { CanvasRecorder, RECORD_PROFILES } from './recorder.js';
 import { StageCompositor } from './composite.js';
 import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
-import { LAYOUTS, PHOTO_CARD_STYLE, TIMELINE, FINALE_PHOTO_COUNT, FINALE_PHOTO_ORDER, PHOTO_REVEAL, CROWD_BGM, BGM, RECORD_FADE } from './config.js';
+import { LAYOUTS, PHOTO_CARD_STYLE, TIMELINE, FINALE_PHOTO_COUNT, FINALE_PHOTO_ORDER, PHOTO_REVEAL, CROWD_BGM, BGM, RECORD_FADE, TEXT_COLOR_THEMES } from './config.js';
 import beats from './beats.json';
 
 // ---------- 横竖屏布局状态 / 舞台 ----------
@@ -21,6 +21,10 @@ let layoutKey = initialPortrait ? 'portrait' : 'landscape';
 let layout = LAYOUTS[layoutKey];
 let patterns = {};
 let sheepPatterns = [];
+let themePatterns = [];
+let themeSheepPatterns = [];
+let currentTheme = null;
+let themeIndex = -1;
 const DPR_CAP = window.matchMedia && window.matchMedia('(pointer: coarse)').matches ? 1.5 : 2;
 
 for (const [name, value] of Object.entries({
@@ -149,18 +153,47 @@ function restoreStage() {
   else syncOrientation();
 }
 
-// ---------- 预生成文字 / 小羊粒子图案（随横竖屏布局重建） ----------
-function buildPatterns() {
+// ---------- 预生成文字 / 小羊粒子图案（随横竖屏布局重建；文字与小羊按配色主题惰性缓存） ----------
+function buildTextPatterns(theme) {
   const ts = layout.textStyle;
   const fontStack = ts.fontStack;
-  patterns = {
-    3: makeTextPattern('3', { ...ts.countdown, fontStack }),
-    2: makeTextPattern('2', { ...ts.countdown, fontStack }),
-    1: makeTextPattern('1', { ...ts.countdown, fontStack }),
-    line1: makeTextPattern('2027', { ...ts.line1, fontStack }),
-    line2: makeTextPattern('新年快乐', { ...ts.line2, fontStack }),
+  return {
+    3: makeTextPattern('3', { ...ts.countdown, colors: [theme.countdown[0]], fontStack }),
+    2: makeTextPattern('2', { ...ts.countdown, colors: [theme.countdown[1]], fontStack }),
+    1: makeTextPattern('1', { ...ts.countdown, colors: [theme.countdown[2]], fontStack }),
+    line1: makeTextPattern('2027', { ...ts.line1, colors: theme.line1, fontStack }),
+    line2: makeTextPattern('新年快乐', { ...ts.line2, colors: theme.line2, fontStack }),
+    thanks: makeTextPattern('谢谢观看', { ...ts.thanks, colors: theme.thanks, fontStack }),
   };
+}
+
+function buildSheepPatterns(theme) {
+  return layout.sheep.variants.map((v, i) =>
+    makeSheepPattern({ ...layout.sheep.pattern, ...v, colors: theme.sheep?.[i] ?? v.colors }),
+  );
+}
+
+function buildPatterns() {
+  themePatterns = TEXT_COLOR_THEMES.map(() => null);
+  themeSheepPatterns = TEXT_COLOR_THEMES.map(() => null);
   sheepPatterns = layout.sheep.variants.map((v) => makeSheepPattern({ ...layout.sheep.pattern, ...v }));
+}
+
+function pickThemePatterns() {
+  const n = TEXT_COLOR_THEMES.length;
+  if (!n) return;
+  let idx;
+  if (n > 1 && themeIndex >= 0) {
+    idx = (themeIndex + 1 + Math.floor(Math.random() * (n - 1))) % n;
+  } else {
+    idx = Math.floor(Math.random() * n);
+  }
+  themeIndex = idx;
+  currentTheme = TEXT_COLOR_THEMES[idx];
+  if (!themePatterns[idx]) themePatterns[idx] = buildTextPatterns(currentTheme);
+  if (!themeSheepPatterns[idx]) themeSheepPatterns[idx] = buildSheepPatterns(currentTheme);
+  patterns = themePatterns[idx];
+  sheepPatterns = themeSheepPatterns[idx];
 }
 
 // ---------- 照片预加载（public/photos） ----------
@@ -196,6 +229,14 @@ const TEXT_SHAPE = {
 };
 const TEXT_SHELL_A = { launchDur: 0.78, shellColor: '#ffe0a0', boomPower: 0.95, shape: TEXT_SHAPE, light: false, smoke: false };
 const TEXT_SHELL_B = { launchDur: 0.78, shellColor: '#ffd9b0', boomPower: 0.95, shape: TEXT_SHAPE, light: false, smoke: false };
+const THANKS_SHELL = {
+  launchDur: 0.78,
+  shellColor: '#ffe3b0',
+  boomPower: 0.95,
+  shape: { ...TEXT_SHAPE, holdEnd: 3.0 },
+  light: false,
+  smoke: false,
+};
 
 const COUNTDOWN_SHAPE = {
   ...TEXT_SHAPE,
@@ -402,19 +443,21 @@ function updatePhotoCards(dt) {
 }
 
 // 按 beats.json 生成节拍烟花排程：每拍都打、强拍每 4 拍加大；发射提前 launchDur 秒，让炸开时刻落在拍点上
-function buildBeatPlan(showEnd, closingAt) {
+function buildBeatPlan(showEnd, closingAt, thanksAt = Infinity) {
   const plan = [];
   const beatCfg = layout.beat;
   if (!beatCfg.enabled) return plan;
-  const { strong, normal, closingAvoidBefore, closingAvoidAfter, endMargin } = beatCfg;
+  const { strong, normal, closingAvoidBefore, closingAvoidAfter, thanksQuietBefore, endMargin } = beatCfg;
   const avoidFrom = closingAt - closingAvoidBefore;
   const avoidTo = closingAt + closingAvoidAfter;
+  const quietFrom = thanksAt - thanksQuietBefore;
   const randIn = ([a, b]) => a + Math.random() * (b - a);
   const bx = layout.burstXScale;
   let strongIdx = 0;
   beats.beats_sec.forEach((time, i) => {
     if (time > showEnd - endMargin) return;
     if (time >= avoidFrom && time <= avoidTo) return;
+    if (time >= quietFrom) return;
     const isStrong = beats.strong_beats_sec.some((s) => Math.abs(s - time) < 0.02);
     const side = i % 2 === 0 ? -1 : 1;
     let cfg;
@@ -453,6 +496,7 @@ function updateBeatFireworks() {
 
 function startShow() {
   const L = layout;
+  pickThemePatterns();
   replayBtn.hidden = true;
   fireworks.clearShapes();
   fireworks.clearSmoke();
@@ -532,9 +576,11 @@ function startShow() {
   const S0 = TIMELINE.sheepLaunches[0];
   at(S0 - 0.15, () => fireworks.setAmbientInterval(0.85, 1.8));
   L.sheep.variants.forEach((v, i) => {
+    const sheepPalette = currentTheme?.sheep?.[i] ?? v.colors;
     at(TIMELINE.sheepLaunches[i], () => {
       fireworks.launchShapeShell(sheepPatterns[i], v3(v.pos), {
         ...SHEEP_SHELL,
+        shellColor: sheepPalette?.[1] ?? SHEEP_SHELL.shellColor,
         shape: { ...SHEEP_SHAPE, seed: 3000 + i * 97 },
         onSpawn: (fw) => sheepList.push({ fw, phase: L.sheep.phases[i] }),
       });
@@ -627,7 +673,8 @@ function startShow() {
 
   // 6. 收尾齐放（在最后一张照片之后）
   const C = lastLaunch + TIMELINE.finaleClosingDelay;
-  beatPlan = buildBeatPlan(lastLaunch + TIMELINE.finaleReplayDelay, C);
+  const thanksT = lastLaunch + TIMELINE.finaleThanksDelay;
+  beatPlan = buildBeatPlan(lastLaunch + TIMELINE.finaleReplayDelay, C, thanksT);
   beatNext = 0;
   at(C - 0.6, () => hidePhotoCards());
   at(C, () => burst('grand', [0, 40, -76], { palette: 'white', launchDur: 0.9, power: 1.3 }));
@@ -643,14 +690,18 @@ function startShow() {
     fireworks.maxAmbient = L.closingAmbientMax;
     fireworks.setAmbientInterval(0.55, 1.25);
   });
+  // 7. 收尾齐放之后：“谢谢观看”文字烟花在画面中央成形，作为终章告别
+  at(thanksT - 0.35, () => {
+    fireworks.maxAmbient = L.thanksAmbientMax;
+    fireworks.setAmbientInterval(1.4, 2.6);
+  });
+  at(thanksT, () => fireworks.launchShapeShell(patterns.thanks, v3(L.pos.thanks), THANKS_SHELL));
   const finishEnding = () => {
     replayBtn.hidden = false;
     recorder.stop();
-    if (beatMode) {
-      fireworks.setAmbientEnabled(true);
-      fireworks.maxAmbient = L.postAmbientMax;
-      fireworks.setAmbientInterval(1.2, 2.6);
-    }
+    fireworks.maxAmbient = L.postAmbientMax;
+    fireworks.setAmbientInterval(1.2, 2.6);
+    if (beatMode) fireworks.setAmbientEnabled(true);
   };
   at(lastLaunch + TIMELINE.finaleReplayDelay, () => {
     if (recording && compositor && RECORD_FADE.duration > 0) {
