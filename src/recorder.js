@@ -1,6 +1,11 @@
-// 画布流录制：固定 1920×1080 @ 60fps、16 Mbps；画面取自合成画布的 captureStream，声音取自 WebAudio 的 MediaStreamDestination
-// renderScale：录制时 3D 舞台按 2x（3840×2160）渲染再缩到 1920×1080 合成，粒子/泛光边缘更细腻；改成 1 即 1x 渲染
-export const RECORDING = { width: 1920, height: 1080, fps: 60, bitrate: 16_000_000, renderScale: 2 };
+// 画布流录制：画面取自合成画布的 captureStream，声音取自 WebAudio 的 MediaStreamDestination
+// 录制档位；renderScale 为 3D 舞台渲染倍数（2 = 舞台按 2 倍分辨率渲染后再缩到输出尺寸）
+export const RECORD_PROFILES = {
+  // 1080p：2x 超采样（舞台 3840×2160 → 缩到 1920×1080），60fps，16 Mbps
+  hd: { width: 1920, height: 1080, fps: 60, bitrate: 16_000_000, renderScale: 2 },
+  // 2K：2560×1440 原生渲染，60fps，24 Mbps
+  qhd: { width: 2560, height: 1440, fps: 60, bitrate: 24_000_000, renderScale: 1 },
+};
 
 // MediaRecorder 编码容器：优先 mp4（H.264 + AAC），不支持时回退 webm
 const MIME_CANDIDATES = [
@@ -36,10 +41,10 @@ export class CanvasRecorder {
     return MIME_CANDIDATES.find((m) => MediaRecorder.isTypeSupported(m)) || '';
   }
 
-  // canvas：每帧绘制好的合成画布；audioMix：AudioManager.createRecordingStream() 的产物（可为空）
-  start(canvas, audioMix = null) {
+  // canvas：每帧绘制好的合成画布；audioMix：AudioManager.createRecordingStream() 的产物（可为空）；profile：RECORD_PROFILES 之一
+  start(canvas, audioMix = null, profile = RECORD_PROFILES.hd) {
     if (!CanvasRecorder.supported() || !canvas) return false;
-    const stream = canvas.captureStream(RECORDING.fps);
+    const stream = canvas.captureStream(profile.fps);
     if (audioMix && audioMix.stream) {
       for (const track of audioMix.stream.getAudioTracks()) stream.addTrack(track);
     }
@@ -48,7 +53,7 @@ export class CanvasRecorder {
     try {
       mr = new MediaRecorder(stream, {
         ...(mimeType ? { mimeType } : {}),
-        videoBitsPerSecond: RECORDING.bitrate,
+        videoBitsPerSecond: profile.bitrate,
         audioBitsPerSecond: 192_000,
       });
     } catch {

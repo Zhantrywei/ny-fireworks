@@ -39,9 +39,19 @@
           <p class="record-kicker">录屏</p>
           <h2 class="record-title">要把这场烟花录下来吗？</h2>
           <p class="record-desc">
-            点击后自动进入全屏并开始录制（1080p · 60fps · 含声音）<br />
+            点击后自动进入全屏并开始录制（含声音）<br />
             录到「再看一次」出现时会自动停止并保存视频文件
           </p>
+          <div class="record-quality" role="radiogroup" aria-label="录制画质">
+            <button class="quality-opt active" type="button" role="radio" aria-checked="true" data-quality="hd">
+              <span class="q-name">1080p 超采样</span>
+              <span class="q-meta">60fps · 2x 渲染缩到 1080p（推荐）</span>
+            </button>
+            <button class="quality-opt" type="button" role="radio" aria-checked="false" data-quality="qhd">
+              <span class="q-name">2K 2560×1440</span>
+              <span class="q-meta">60fps · 原生渲染 · 文件更大</span>
+            </button>
+          </div>
           <div class="record-actions">
             <button id="recordYes" class="btn primary" type="button">开始录屏</button>
             <button id="recordNo" class="btn ghost" type="button">不录，直接开始</button>

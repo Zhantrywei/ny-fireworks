@@ -8,7 +8,7 @@ import { createWorld } from './world.js';
 import { RocketSystem } from './fireworks/RocketSystem.js';
 import { FireworkSystem, AMBIENT_PALETTE } from './fireworks/FireworkSystem.js';
 import { AudioManager } from './audio.js';
-import { CanvasRecorder, RECORDING } from './recorder.js';
+import { CanvasRecorder, RECORD_PROFILES } from './recorder.js';
 import { StageCompositor } from './composite.js';
 import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
 import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, PHOTO_SLOTS, PHOTO_REVEAL, CROWD_BGM } from './config.js';
@@ -41,7 +41,7 @@ audio.init();
 
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 let recording = false;
-let recordCss = { w: RECORDING.width, h: RECORDING.height };
+let recordCss = { w: 1920, h: 1080 };
 let compositor = null;
 let audioMix = null;
 
@@ -61,11 +61,11 @@ window.addEventListener('resize', () => {
   if (!recording) updateViewport();
 });
 
-// 画布流录制期间：3D 舞台按 renderScale 倍渲染（默认 2x = 3840×2160）再缩到 1920×1080，CSS 仍铺满窗口；
-// 编码分辨率固定 1920×1080，全屏切换 / 窗口 resize 不会改动舞台尺寸
-function applyRecordingStage() {
-  const rw = RECORDING.width * RECORDING.renderScale;
-  const rh = RECORDING.height * RECORDING.renderScale;
+// 画布流录制期间：3D 舞台按 prof.renderScale 倍渲染（1080p 档为 2x = 3840×2160，再缩到 1920×1080；2K 档为 2560×1440 原生），
+// 编码分辨率固定为档位输出尺寸，CSS 仍铺满窗口；全屏切换 / 窗口 resize 不会改动舞台尺寸
+function applyRecordingStage(prof) {
+  const rw = prof.width * prof.renderScale;
+  const rh = prof.height * prof.renderScale;
   renderer.setPixelRatio(1);
   renderer.setSize(rw, rh, false);
   // 画布 CSS 铺满视口（全屏后视口尺寸可能与窗口不同，不能沿用像素内联宽高）
@@ -73,7 +73,7 @@ function applyRecordingStage() {
   canvas.style.height = '100%';
   composer.setPixelRatio(1);
   composer.setSize(rw, rh);
-  camera.aspect = RECORDING.width / RECORDING.height;
+  camera.aspect = prof.width / prof.height;
   camera.updateProjectionMatrix();
   fireworks.setViewport(rh, TAN_HALF_FOV);
   rockets.setViewport(rh, TAN_HALF_FOV);
@@ -178,6 +178,8 @@ const startBtn = document.getElementById('startBtn');
 const recordAskEl = document.getElementById('recordAsk');
 const recordYesBtn = document.getElementById('recordYes');
 const recordNoBtn = document.getElementById('recordNo');
+const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
+let recordQuality = 'hd';
 const replayBtn = document.getElementById('replayBtn');
 const toastEl = document.getElementById('toast');
 // left/top 对应 style.css 里 .photo-card.left（29.5% / 39%）与 .right（70.5% / 41%），合成画布用它复刻 DOM 卡片位置
@@ -467,12 +469,24 @@ recordNoBtn.addEventListener('click', () => {
   beginShow();
 });
 
+qualityBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    recordQuality = btn.dataset.quality || 'hd';
+    qualityBtns.forEach((b) => {
+      const on = b === btn;
+      b.classList.toggle('active', on);
+      b.setAttribute('aria-checked', on ? 'true' : 'false');
+    });
+  });
+});
+
 recordYesBtn.addEventListener('click', async () => {
   recordYesBtn.disabled = true;
   recordNoBtn.disabled = true;
+  const prof = RECORD_PROFILES[recordQuality] || RECORD_PROFILES.hd;
 
   // 全屏必须在点击手势内同步发起（隐藏鼠标天然成立：画布流本来就不含鼠标）；
-  // 先锁住录制舞台，全屏切换引发的 resize 不会改动 1920×1080
+  // 先锁住录制舞台，全屏切换引发的 resize 不会改动舞台尺寸
   recording = true;
   let fsReq = null;
   try {
@@ -480,7 +494,7 @@ recordYesBtn.addEventListener('click', async () => {
   } catch {
     fsReq = null;
   }
-  applyRecordingStage();
+  applyRecordingStage(prof);
   if (fsReq) {
     try {
       await fsReq;
@@ -491,10 +505,12 @@ recordYesBtn.addEventListener('click', async () => {
   await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
   document.documentElement.classList.add('recording');
-  recordCss = { w: window.innerWidth || RECORDING.width, h: window.innerHeight || RECORDING.height };
-  if (!compositor) compositor = new StageCompositor(RECORDING.width, RECORDING.height);
+  recordCss = { w: window.innerWidth || prof.width, h: window.innerHeight || prof.height };
+  if (!compositor || compositor.width !== prof.width || compositor.height !== prof.height) {
+    compositor = new StageCompositor(prof.width, prof.height);
+  }
   audioMix = audio.createRecordingStream();
-  const ok = recorder.start(compositor.canvas, audioMix);
+  const ok = recorder.start(compositor.canvas, audioMix, prof);
 
   if (!ok) restoreStage();
   recordYesBtn.disabled = false;

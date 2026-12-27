@@ -57,7 +57,7 @@ export class StageCompositor {
   cardCache(card, cssW, cssH, fx, fy) {
     const img = card.img;
     const src = img.currentSrc || img.src;
-    const key = `${src}|${img.naturalWidth}x${img.naturalHeight}|${cssW}x${cssH}`;
+    const key = `${src}|${img.naturalWidth}x${img.naturalHeight}|${cssW}x${cssH}|${this.width}x${this.height}`;
     if (card._cache && card._cache.key === key) return card._cache;
 
     const k = (fx + fy) / 2;
