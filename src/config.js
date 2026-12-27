@@ -99,8 +99,45 @@ export const TIMELINE = {
   finaleReplayDelay: 9.0, // 最后一张照片发射后多久出现重播按钮
 };
 
+// 背景音乐（public/audio/bgm*.mp3，取第一个）：点击开始后与音效、人声一起播放；出现「再看一次」时淡出，重播从头开始
+export const BGM = {
+  volume: 0.42,
+  fadeIn: 1.2,
+  fadeOut: 1.5,
+};
+
+// 节拍烟花：跟随 src/beats.json 的拍点发射，发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍每 4 拍加大）
+export const BEAT_FIREWORKS = {
+  enabled: true,
+  strong: {
+    types: ['grand', 'dahlia', 'willow', 'peony'],
+    palettes: ['gold', 'pink', 'violet', 'blue', 'white', 'magenta'],
+    power: 0.95,
+    scale: 1.28, // 爆开半径放大，强拍明显比普通拍大一圈
+    launchDur: 0.82,
+    x: [34, 46], // 世界坐标范围 [min, max]，左右交替
+    y: [28, 37],
+    z: [-89, -80],
+  },
+  normal: {
+    types: ['peony', 'glitter', 'cascade', 'dahlia', 'peony', 'glitter'],
+    power: 0.64,
+    scale: 0.86,
+    launchDur: 0.72,
+    x: [32, 50],
+    y: [20, 33],
+    z: [-88, -74],
+  },
+  closingAvoidBefore: 0.3, // 收尾齐放前多久停止节拍烟花
+  closingAvoidAfter: 2.2, // 收尾齐放后多久恢复
+  endMargin: 0.2, // 出现「再看一次」前留白
+};
+
 // 终章依次打几张照片：0 表示 public/photos 里的照片全部打完；也可填 1 / 2 / 3 限制数量
 export const FINALE_PHOTO_COUNT = 0;
+
+// 终章照片顺序：'name' 按文件名自然排序（P-1、P-2、…、P-16）；'random' 每次播放/重播随机洗牌
+export const FINALE_PHOTO_ORDER = 'name';
 
 // 终章照片：每屏左右两张并排、带轻微倾斜（CSS 卡片位置/角度见 style.css 的 .photo-card.left / .right）
 export const PHOTO_SLOTS = [

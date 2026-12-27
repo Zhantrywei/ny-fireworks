@@ -70,6 +70,7 @@ export class FireworkSystem {
     this.ambientMin = 1.1;
     this.ambientMax = 2.4;
     this.ambientTimer = 1.0;
+    this.ambientEnabled = true;
     this.maxAmbient = 10;
     this.heightPx = 1080;
     this.tanHalfFov = Math.tan(THREE.MathUtils.degToRad(22.5));
@@ -86,6 +87,10 @@ export class FireworkSystem {
   setAmbientInterval(min, max) {
     this.ambientMin = min;
     this.ambientMax = max;
+  }
+
+  setAmbientEnabled(on) {
+    this.ambientEnabled = on;
   }
 
   // 从海平线灯带处升起，并让弹道在画面上看起来是竖直的
@@ -214,9 +219,9 @@ export class FireworkSystem {
     });
   }
 
-  // 指定类型 / 位置 / 配色的烟花弹（演出编排用）
-  launchBurstShell(type, center, { palette = null, launchDur = 0.85, power = 0.95, rocketColor = '#ffd9a0' } = {}) {
-    const built = this.buildBurst(type, center, this.rand, palette);
+  // 指定类型 / 位置 / 配色的烟花弹（演出编排用）；scale 缩放爆开半径（1 = 默认大小）
+  launchBurstShell(type, center, { palette = null, launchDur = 0.85, power = 0.95, scale = 1, rocketColor = '#ffd9a0' } = {}) {
+    const built = this.buildBurst(type, center, this.rand, palette, scale);
     const end = built.config.origin.clone();
     this.audio.launch(power * 0.8, launchDur);
     this.rockets.launch({
@@ -263,7 +268,7 @@ export class FireworkSystem {
     this.launchBurstShell('grand', center, { launchDur: 0.85, power: 1.05 });
   }
 
-  buildBurst(type, center, rand, paletteKey = null) {
+  buildBurst(type, center, rand, paletteKey = null, scale = 1) {
     const v = [];
     const c = [];
     const s = [];
@@ -479,7 +484,11 @@ export class FireworkSystem {
       lightLife = 2.3;
     } else {
       // 兜底当牡丹
-      return this.buildBurst('peony', center, rand, paletteKey);
+      return this.buildBurst('peony', center, rand, paletteKey, scale);
+    }
+
+    if (scale !== 1) {
+      for (let i = 0; i < v.length; i++) v[i] *= scale;
     }
 
     const lightColor = new THREE.Color(pal.main);
@@ -509,10 +518,12 @@ export class FireworkSystem {
   }
 
   update(dt) {
-    this.ambientTimer -= dt;
-    if (this.ambientTimer <= 0) {
-      this.ambientTimer = this.ambientMin + this.rand() * (this.ambientMax - this.ambientMin);
-      this.launchAmbient();
+    if (this.ambientEnabled) {
+      this.ambientTimer -= dt;
+      if (this.ambientTimer <= 0) {
+        this.ambientTimer = this.ambientMin + this.rand() * (this.ambientMax - this.ambientMin);
+        this.launchAmbient();
+      }
     }
     for (let i = this.items.length - 1; i >= 0; i--) {
       const it = this.items[i];

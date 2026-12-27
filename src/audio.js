@@ -1,6 +1,6 @@
 // 背景音乐 + 升空/爆炸音效（WebAudio）。音频文件缺失时自动降级：BGM 静音，升空与爆炸用合成音代替
 export class AudioManager {
-  constructor({ bgm = [], crowd = [], booms = [], launches = [] } = {}) {
+  constructor({ bgm = [], crowd = [], booms = [], launches = [], bgmVolume = 0.42, bgmFadeIn = 1.2 } = {}) {
     this.bgmUrls = bgm;
     this.crowdUrls = crowd;
     this.boomUrls = booms;
@@ -14,10 +14,13 @@ export class AudioManager {
     this.noiseBuffer = null;
     this.bgmSource = null;
     this.bgmGain = null;
+    this.bgmFading = null;
+    this.bgmStartAt = 0;
     this.crowdSource = null;
     this.wantBgm = false;
     this.lastBoomAt = -1;
-    this.bgmVolume = 0.5;
+    this.bgmVolume = bgmVolume;
+    this.bgmFadeIn = bgmFadeIn;
     this.crowdVolume = 0.95;
     this.sfxVolume = 0.85;
   }
@@ -79,7 +82,7 @@ export class AudioManager {
     await Promise.all(jobs);
   }
 
-  // 必须在用户点击后调用：解锁 AudioContext 并开始播放 BGM
+  // 必须在用户点击后调用：解锁 AudioContext（BGM 由 startShow 里的 startBgm 从头播放）
   async unlock() {
     this.wantBgm = true;
     if (!this.ctx) return;
@@ -88,7 +91,6 @@ export class AudioManager {
     } catch {
       /* ignore */
     }
-    this.startBgm();
   }
 
   // 画布流录制的音轨：把总输出（BGM + 人声 + 升空/爆炸音效）接到 MediaStreamDestination，结束后 release 断开
@@ -109,19 +111,135 @@ export class AudioManager {
     };
   }
 
+  // 从头播放 BGM（每次演出 / 重播都重新开始），记录音频时钟起点供节拍烟花对齐
   startBgm() {
-    if (!this.ctx || !this.bgmBuffer || this.bgmSource) return;
+    if (!this.ctx || !this.bgmBuffer) return false;
+    this.stopBgm();
     const src = this.ctx.createBufferSource();
     src.buffer = this.bgmBuffer;
-    src.loop = true;
+    src.loop = false;
     const g = this.ctx.createGain();
     const t = this.ctx.currentTime;
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(this.bgmVolume, t + 1.6);
+    g.gain.linearRampToValueAtTime(this.bgmVolume, t + this.bgmFadeIn);
     src.connect(g).connect(this.master);
-    src.start();
+    src.onended = () => {
+      if (this.bgmSource === src) {
+        this.bgmSource = null;
+        this.bgmGain = null;
+        this.bgmStartAt = 0;
+      }
+      try {
+        src.disconnect();
+      } catch {
+        /* ignore */
+      }
+      try {
+        g.disconnect();
+      } catch {
+        /* ignore */
+      }
+    };
+    src.start(t);
     this.bgmSource = src;
     this.bgmGain = g;
+    this.bgmStartAt = t;
+    return true;
+  }
+
+  stopBgm() {
+    const src = this.bgmSource;
+    const g = this.bgmGain;
+    const fading = this.bgmFading;
+    this.bgmSource = null;
+    this.bgmGain = null;
+    this.bgmFading = null;
+    this.bgmStartAt = 0;
+    if (src) {
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        /* ignore */
+      }
+      try {
+        src.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (g) {
+      try {
+        g.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+    if (fading) {
+      fading.src.onended = null;
+      try {
+        fading.src.stop();
+      } catch {
+        /* ignore */
+      }
+      try {
+        fading.src.disconnect();
+      } catch {
+        /* ignore */
+      }
+      try {
+        fading.g.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+
+  // 出现「再看一次」时淡出 BGM
+  fadeOutBgm(dur = 1.5) {
+    const src = this.bgmSource;
+    const g = this.bgmGain;
+    if (!this.ctx || !src || !g) return;
+    const t = this.ctx.currentTime;
+    const fading = { src, g };
+    this.bgmSource = null;
+    this.bgmGain = null;
+    this.bgmStartAt = 0;
+    this.bgmFading = fading;
+    const cleanup = () => {
+      if (this.bgmFading === fading) this.bgmFading = null;
+      try {
+        src.disconnect();
+      } catch {
+        /* ignore */
+      }
+      try {
+        g.disconnect();
+      } catch {
+        /* ignore */
+      }
+    };
+    try {
+      if (g.gain.cancelAndHoldAtTime) g.gain.cancelAndHoldAtTime(t);
+      else g.gain.cancelScheduledValues(t);
+      g.gain.linearRampToValueAtTime(0.0001, t + dur);
+      src.onended = cleanup;
+      src.stop(t + dur + 0.05);
+    } catch {
+      src.onended = null;
+      try {
+        src.stop();
+      } catch {
+        /* ignore */
+      }
+      cleanup();
+    }
+  }
+
+  // 距 BGM 开始播放的秒数（未在播放返回 null），节拍烟花用它对齐拍点
+  bgmTime() {
+    if (!this.ctx || !this.bgmSource) return null;
+    return Math.max(0, this.ctx.currentTime - this.bgmStartAt);
   }
 
   // 人群倒计时人声（同步 BGM）：整段播放一次，与烟花发射/爆炸音效叠加，不循环

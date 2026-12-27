@@ -11,7 +11,8 @@ import { AudioManager } from './audio.js';
 import { CanvasRecorder, RECORD_PROFILES } from './recorder.js';
 import { StageCompositor } from './composite.js';
 import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
-import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, PHOTO_SLOTS, PHOTO_REVEAL, CROWD_BGM } from './config.js';
+import { TEXT_STYLE, POS, SHEEP, TIMELINE, FINALE_PHOTO_COUNT, FINALE_PHOTO_ORDER, PHOTO_SLOTS, PHOTO_REVEAL, CROWD_BGM, BGM, BEAT_FIREWORKS } from './config.js';
+import beats from './beats.json';
 
 // ---------- 渲染器 / 相机 / 后期 ----------
 const canvas = document.getElementById('scene');
@@ -34,10 +35,17 @@ composer.addPass(new OutputPass());
 
 // ---------- 世界 / 烟花系统 / 音频 ----------
 const world = createWorld(scene);
-const audio = new AudioManager({ bgm: assets.bgm, crowd: assets.crowd, booms: assets.booms, launches: assets.launches });
+const audio = new AudioManager({
+  bgm: assets.bgm,
+  crowd: assets.crowd,
+  booms: assets.booms,
+  launches: assets.launches,
+  bgmVolume: BGM.volume,
+  bgmFadeIn: BGM.fadeIn,
+});
 const rockets = new RocketSystem(scene);
 const fireworks = new FireworkSystem(scene, rockets, audio, world);
-audio.init();
+const audioReady = audio.init();
 
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 let recording = false;
@@ -110,10 +118,13 @@ const patterns = {
 const sheepPatterns = SHEEP.variants.map((v) => makeSheepPattern({ ...SHEEP.pattern, ...v }));
 
 // ---------- 照片预加载（public/photos） ----------
-const photoImages = [];
-assets.photos.forEach((url) => {
+// 按 assets.photos 的下标存放（vite 已按文件名自然排序），不受异步加载完成先后影响
+const photoImages = new Array(assets.photos.length);
+assets.photos.forEach((url, idx) => {
   loadImage(url)
-    .then((img) => photoImages.push({ url, img }))
+    .then((img) => {
+      photoImages[idx] = { url, img };
+    })
     .catch((err) => console.warn(err));
 });
 
@@ -170,8 +181,11 @@ const SHEEP_SHELL = { launchDur: 0.68, shellColor: '#ffd9e8', boomPower: 0.62, s
 let events = [];
 let eventIdx = 0;
 let showT = 0;
+let showAnchored = false;
 let showRunning = false;
 let sheepList = [];
+let beatPlan = [];
+let beatNext = 0;
 
 const introEl = document.getElementById('intro');
 const startBtn = document.getElementById('startBtn');
@@ -272,6 +286,54 @@ function updatePhotoCards(dt) {
   }
 }
 
+// 按 beats.json 生成节拍烟花排程：每拍都打、强拍每 4 拍加大；发射提前 launchDur 秒，让炸开时刻落在拍点上
+function buildBeatPlan(showEnd, closingAt) {
+  const plan = [];
+  if (!BEAT_FIREWORKS.enabled) return plan;
+  const { strong, normal, closingAvoidBefore, closingAvoidAfter, endMargin } = BEAT_FIREWORKS;
+  const avoidFrom = closingAt - closingAvoidBefore;
+  const avoidTo = closingAt + closingAvoidAfter;
+  const randIn = ([a, b]) => a + Math.random() * (b - a);
+  let strongIdx = 0;
+  beats.beats_sec.forEach((time, i) => {
+    if (time > showEnd - endMargin) return;
+    if (time >= avoidFrom && time <= avoidTo) return;
+    const isStrong = beats.strong_beats_sec.some((s) => Math.abs(s - time) < 0.02);
+    const side = i % 2 === 0 ? -1 : 1;
+    let cfg;
+    let type;
+    let palette;
+    if (isStrong) {
+      cfg = strong;
+      type = strong.types[strongIdx % strong.types.length];
+      palette = strong.palettes[strongIdx % strong.palettes.length];
+      strongIdx++;
+    } else {
+      cfg = normal;
+      type = normal.types[(Math.random() * normal.types.length) | 0];
+      palette = pickPalette();
+    }
+    plan.push({
+      launchAt: time - cfg.launchDur,
+      type,
+      pos: [side * randIn(cfg.x), randIn(cfg.y), randIn(cfg.z)],
+      opts: { palette, launchDur: cfg.launchDur, power: cfg.power, scale: cfg.scale },
+    });
+  });
+  return plan;
+}
+
+// 以音频时钟为准发射节拍烟花，避免逐帧累计误差与 BGM 脱节
+function updateBeatFireworks() {
+  if (beatNext >= beatPlan.length) return;
+  const t = audio.bgmTime();
+  if (t == null) return;
+  while (beatNext < beatPlan.length && beatPlan[beatNext].launchAt <= t) {
+    const b = beatPlan[beatNext++];
+    fireworks.launchBurstShell(b.type, v3(b.pos), b.opts);
+  }
+}
+
 function startShow() {
   replayBtn.hidden = true;
   fireworks.clearShapes();
@@ -280,10 +342,16 @@ function startShow() {
   fireworks.maxAmbient = 10;
   rockets.clear();
   sheepList = [];
+  beatPlan = [];
+  beatNext = 0;
   events = [];
   eventIdx = 0;
   showT = 0;
   showRunning = true;
+  showAnchored = audio.startBgm();
+  const beatMode = BEAT_FIREWORKS.enabled;
+  // 节拍烟花接管背景节奏时关掉随机背景烟花，避免节奏被冲散
+  fireworks.setAmbientEnabled(!beatMode);
   fireworks.setAmbientInterval(1.1, 2.3);
 
   const at = (t, fn) => events.push({ t, fn });
@@ -331,11 +399,13 @@ function startShow() {
   at(L1 - 0.15, () => fireworks.setAmbientInterval(0.9, 1.9));
   at(L1, () => fireworks.launchShapeShell(patterns.line1, v3(POS.line1), TEXT_SHELL_A));
   at(TIMELINE.line2Launch, () => fireworks.launchShapeShell(patterns.line2, v3(POS.line2), TEXT_SHELL_B));
-  at(L1 + 0.5, () => fireworks.launchBurstShell('dahlia', v3([44, 30, -78]), { palette: 'violet', launchDur: 0.82, power: 0.86 }));
-  at(L1 + 1.6, () => fireworks.launchBurstShell('peony', v3([-46, 26, -74]), { palette: 'pink', launchDur: 0.82, power: 0.82 }));
-  at(L1 + 2.7, () => fireworks.launchBurstShell('glitter', v3([48, 34, -84]), { palette: 'blue', launchDur: 0.82, power: 0.72 }));
-  at(L1 + 3.85, () => fireworks.launchBurstShell('dahlia', v3([-40, 32, -82]), { palette: 'gold', launchDur: 0.82, power: 0.86 }));
-  barrage(L1 + 0.3, L1 + 4.8, 0.55);
+  if (!beatMode) {
+    at(L1 + 0.5, () => fireworks.launchBurstShell('dahlia', v3([44, 30, -78]), { palette: 'violet', launchDur: 0.82, power: 0.86 }));
+    at(L1 + 1.6, () => fireworks.launchBurstShell('peony', v3([-46, 26, -74]), { palette: 'pink', launchDur: 0.82, power: 0.82 }));
+    at(L1 + 2.7, () => fireworks.launchBurstShell('glitter', v3([48, 34, -84]), { palette: 'blue', launchDur: 0.82, power: 0.72 }));
+    at(L1 + 3.85, () => fireworks.launchBurstShell('dahlia', v3([-40, 32, -82]), { palette: 'gold', launchDur: 0.82, power: 0.86 }));
+    barrage(L1 + 0.3, L1 + 4.8, 0.55);
+  }
 
   // 3. 三只蹦跳小羊（各自配色 / 大小）+ 两侧烟花；在人声欢呼收尾时升起、人声落定后成形
   const S0 = TIMELINE.sheepLaunches[0];
@@ -349,11 +419,13 @@ function startShow() {
       });
     });
   });
-  at(S0 + 0.85, () => fireworks.launchBurstShell('peony', v3([44, 26, -78]), { palette: 'pink', launchDur: 0.82, power: 0.8 }));
-  at(S0 + 2.05, () => fireworks.launchBurstShell('glitter', v3([-46, 32, -82]), { palette: 'blue', launchDur: 0.82, power: 0.7 }));
-  at(S0 + 3.45, () => fireworks.launchBurstShell('cascade', v3([42, 30, -76]), { palette: 'purple', launchDur: 0.82, power: 0.86 }));
-  at(S0 + 4.65, () => fireworks.launchBurstShell('willow', v3([-36, 34, -80]), { palette: 'gold', launchDur: 0.82, power: 0.85 }));
-  barrage(S0 + 0.3, S0 + 4.9, 0.6);
+  if (!beatMode) {
+    at(S0 + 0.85, () => fireworks.launchBurstShell('peony', v3([44, 26, -78]), { palette: 'pink', launchDur: 0.82, power: 0.8 }));
+    at(S0 + 2.05, () => fireworks.launchBurstShell('glitter', v3([-46, 32, -82]), { palette: 'blue', launchDur: 0.82, power: 0.7 }));
+    at(S0 + 3.45, () => fireworks.launchBurstShell('cascade', v3([42, 30, -76]), { palette: 'purple', launchDur: 0.82, power: 0.86 }));
+    at(S0 + 4.65, () => fireworks.launchBurstShell('willow', v3([-36, 34, -80]), { palette: 'gold', launchDur: 0.82, power: 0.85 }));
+    barrage(S0 + 0.3, S0 + 4.9, 0.6);
+  }
 
   // 4. 终章引子：金色慧星从海平线升起，在最高处炸开大花
   at(TIMELINE.cometLaunch, () => {
@@ -362,7 +434,8 @@ function startShow() {
 
   // 5. 终章：照片每屏左右两张并排（带倾斜），左右轮流发射、逐屏轮换展示
   const F = TIMELINE.finaleLaunch;
-  const picks = shuffle(photoImages);
+  const orderedPhotos = photoImages.filter(Boolean);
+  const picks = FINALE_PHOTO_ORDER === 'random' ? shuffle(orderedPhotos) : orderedPhotos;
   const want = FINALE_PHOTO_COUNT > 0 ? Math.min(FINALE_PHOTO_COUNT, picks.length) : picks.length;
   const count = Math.min(want, picks.length);
   const rounds = Math.ceil(count / 2);
@@ -399,23 +472,25 @@ function startShow() {
         at(launchT + PHOTO_REVEAL.launchDur, () => showPhotoCard(k, item));
       }
       if (r < rounds - 1) at(roundT + TIMELINE.finaleStagger, () => hidePhotoCards());
-      const [typeA, palA] = sideShells[r % sideShells.length];
-      const [typeB, palB] = sideShells[(r + 3) % sideShells.length];
-      const side = r % 2 === 0 ? -1 : 1;
-      at(roundT + 1.55, () =>
-        fireworks.launchBurstShell(
-          typeA,
-          v3([side * (42 + (r % 3) * 3), 27 + (r % 4) * 2.5, -80 - (r % 2) * 5]),
-          { palette: palA, launchDur: 0.84, power: 0.84 },
-        ),
-      );
-      at(roundT + 2.75, () =>
-        fireworks.launchBurstShell(
-          typeB,
-          v3([-side * (40 + ((r + 1) % 3) * 3), 31 + ((r + 2) % 3) * 2.5, -84 - (r % 2) * 3]),
-          { palette: palB, launchDur: 0.84, power: 0.76 },
-        ),
-      );
+      if (!beatMode) {
+        const [typeA, palA] = sideShells[r % sideShells.length];
+        const [typeB, palB] = sideShells[(r + 3) % sideShells.length];
+        const side = r % 2 === 0 ? -1 : 1;
+        at(roundT + 1.55, () =>
+          fireworks.launchBurstShell(
+            typeA,
+            v3([side * (42 + (r % 3) * 3), 27 + (r % 4) * 2.5, -80 - (r % 2) * 5]),
+            { palette: palA, launchDur: 0.84, power: 0.84 },
+          ),
+        );
+        at(roundT + 2.75, () =>
+          fireworks.launchBurstShell(
+            typeB,
+            v3([-side * (40 + ((r + 1) % 3) * 3), 31 + ((r + 2) % 3) * 2.5, -84 - (r % 2) * 3]),
+            { palette: palB, launchDur: 0.84, power: 0.76 },
+          ),
+        );
+      }
     }
   } else {
     at(TIMELINE.finaleLaunch, () => showToast('未在 public/photos 找到照片，终章用大烟花代替'));
@@ -431,6 +506,8 @@ function startShow() {
 
   // 6. 收尾齐放（在最后一张照片之后）
   const C = lastLaunch + TIMELINE.finaleClosingDelay;
+  beatPlan = buildBeatPlan(lastLaunch + TIMELINE.finaleReplayDelay, C);
+  beatNext = 0;
   at(C - 0.6, () => hidePhotoCards());
   at(C, () => fireworks.launchBurstShell('grand', v3([0, 40, -76]), { palette: 'white', launchDur: 0.9, power: 1.3 }));
   at(C + 0.25, () => fireworks.launchBurstShell('dahlia', v3([-40, 30, -78]), { palette: 'pink', launchDur: 0.86, power: 1.0 }));
@@ -448,15 +525,22 @@ function startShow() {
   at(lastLaunch + TIMELINE.finaleReplayDelay, () => {
     replayBtn.hidden = false;
     recorder.stop();
+    audio.fadeOutBgm(BGM.fadeOut);
+    if (beatMode) {
+      fireworks.setAmbientEnabled(true);
+      fireworks.maxAmbient = 6;
+      fireworks.setAmbientInterval(1.2, 2.6);
+    }
   });
 
   events.sort((a, b) => a.t - b.t);
 }
 
-function beginShow() {
+async function beginShow() {
   introEl.classList.add('hidden');
   recordAskEl.classList.add('hidden');
-  audio.unlock();
+  await audio.unlock();
+  await audioReady;
   startShow();
 }
 
@@ -532,11 +616,18 @@ function frame(now) {
   clock.time += dt;
 
   if (showRunning) {
-    showT += dt;
+    // BGM 播放时用音频时钟对齐演出时间轴（丢帧/卡顿后也能追平，图案与拍点不脱节）；无 BGM 时退回逐帧累计
+    if (showAnchored) {
+      const bt = audio.bgmTime();
+      if (bt == null) showAnchored = false;
+      else showT = Math.max(showT, bt);
+    }
+    if (!showAnchored) showT += dt;
     while (eventIdx < events.length && events[eventIdx].t <= showT) {
       events[eventIdx].fn();
       eventIdx++;
     }
+    updateBeatFireworks();
     if (eventIdx >= events.length) showRunning = false;
   }
 
