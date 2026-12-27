@@ -33,20 +33,10 @@ export const TEXT_STYLE = {
     maxPoints: 10000,
     stepPx: 4,
   },
-  // 终章告别：谢谢观看
-  thanks: {
-    fontSize: 300,
-    fontWeight: 700,
-    strokeWidth: 5,
-    targetHeight: 7.2,
-    maxWidth: 25,
-    maxPoints: 8000,
-    stepPx: 4,
-  },
 };
 
 // 文字与小羊烟花配色主题（每次开始/重播随机抽一套且不连续重复）：
-// countdown 依次对应 3 / 2 / 1 的单色；line1/line2/thanks 为整句从左到右的渐变色
+// countdown 依次对应 3 / 2 / 1 的单色；line1/line2 为开场两行、thanks 为终章两行（2027 / 皆得所愿）的渐变色
 // sheep 依次对应左 / 中 / 右三只小羊的渐变色
 export const TEXT_COLOR_THEMES = [
   {
@@ -54,7 +44,10 @@ export const TEXT_COLOR_THEMES = [
     countdown: ['#F8F9FA', '#FFD24A', '#FF4757'],
     line1: ['#FFD24A', '#FF4757'],
     line2: ['#FF4757', '#FFD24A'],
-    thanks: ['#F8F9FA', '#FFD24A'],
+    thanks: [
+      ['#F8F9FA', '#FFD24A'],
+      ['#FFD24A', '#FF4757'],
+    ],
     sheep: [
       ['#FFFDF5', '#FFE9A6', '#FFC53D'],
       ['#FFF6EE', '#FF9E9E', '#FF4757'],
@@ -66,7 +59,10 @@ export const TEXT_COLOR_THEMES = [
     countdown: ['#F8F9FA', '#4D96FF', '#9B5DE5'],
     line1: ['#4D96FF', '#9B5DE5'],
     line2: ['#FF4757', '#FFD24A'],
-    thanks: ['#F8F9FA', '#FFD24A'],
+    thanks: [
+      ['#4D96FF', '#9B5DE5'],
+      ['#F8F9FA', '#FFD24A'],
+    ],
     sheep: [
       ['#F8F9FA', '#A9C9FF', '#4D96FF'],
       ['#F7F3FF', '#CDB2FF', '#9B5DE5'],
@@ -78,7 +74,10 @@ export const TEXT_COLOR_THEMES = [
     countdown: ['#FFC53D', '#52D273', '#FF4757'],
     line1: ['#52D273', '#4D96FF'],
     line2: ['#FF4757', '#FFD24A'],
-    thanks: ['#F8F9FA', '#FFD24A'],
+    thanks: [
+      ['#52D273', '#4D96FF'],
+      ['#FF4757', '#FFD24A'],
+    ],
     sheep: [
       ['#F4FFF7', '#B3F0C4', '#52D273'],
       ['#FFF9E8', '#FFE08A', '#FFC53D'],
@@ -91,7 +90,6 @@ export const POS = {
   digit: [0, 19.3, -12],
   line1: [0, 22.8, -12],
   line2: [0, 14.0, -12],
-  thanks: [0, 19.5, -12],
 };
 
 export const SHEEP = {
@@ -146,8 +144,9 @@ export const TIMELINE = {
   finaleLaunch: round2(cometLaunch + 2.25), // 15.8
   finaleStagger: 4.1, // 相邻两张照片的发射间隔
   finaleClosingDelay: 4.9, // 最后一张照片发射后多久开始收尾齐放
-  finaleThanksDelay: 7.0, // 最后一张照片发射后多久发射“谢谢观看”文字烟花（收尾齐放之后）
-  finaleReplayDelay: 13.5, // 最后一张照片发射后多久出现重播按钮（等“谢谢观看”消散后再出现）
+  finaleThanksDelay: 7.0, // 最后一张照片发射后多久发射终章第一行“2027”文字烟花（收尾齐放之后）
+  finaleThanksStagger: 0.4, // 终章第一行“2027”与第二行“皆得所愿”的发射间隔
+  finaleReplayDelay: 13.5, // 最后一张照片发射后多久出现重播按钮（等终章两行文字消散后再出现）
 };
 
 // 背景音乐（public/audio/bgm*.mp3，取第一个）：点击开始后与音效、人声一起播放；出现「再看一次」时淡出，重播从头开始
@@ -187,7 +186,7 @@ export const BEAT_FIREWORKS = {
   },
   closingAvoidBefore: 0.3, // 收尾齐放前多久停止节拍烟花
   closingAvoidAfter: 2.2, // 收尾齐放后多久恢复
-  thanksQuietBefore: 0.5, // “谢谢观看”发射前多久停止节拍烟花（之后留给文字烟花直到重播）
+  thanksQuietBefore: 0.5, // 终章“2027 皆得所愿”发射前多久停止节拍烟花（之后留给文字烟花直到重播）
   endMargin: 0.2, // 出现「再看一次」前留白
 };
 
@@ -261,13 +260,11 @@ export const LAYOUTS = {
       countdown: { ...TEXT_STYLE.countdown, targetHeight: 16.0, maxWidth: 11.0 },
       line1: { ...TEXT_STYLE.line1, targetHeight: 6.2, maxWidth: 17.2 },
       line2: { ...TEXT_STYLE.line2, targetHeight: 6.0, maxWidth: 17.2 },
-      thanks: { ...TEXT_STYLE.thanks, targetHeight: 6.0, maxWidth: 17.2 },
     },
     pos: {
       digit: [0, 19.5, -12],
       line1: [0, 23.0, -12],
       line2: [0, 14.6, -12],
-      thanks: [0, 19.5, -12],
     },
     sheep: {
       ...SHEEP,

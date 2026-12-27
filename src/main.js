@@ -163,7 +163,8 @@ function buildTextPatterns(theme) {
     1: makeTextPattern('1', { ...ts.countdown, colors: [theme.countdown[2]], fontStack }),
     line1: makeTextPattern('2027', { ...ts.line1, colors: theme.line1, fontStack }),
     line2: makeTextPattern('新年快乐', { ...ts.line2, colors: theme.line2, fontStack }),
-    thanks: makeTextPattern('谢谢观看', { ...ts.thanks, colors: theme.thanks, fontStack }),
+    thanks1: makeTextPattern('2027', { ...ts.line1, colors: theme.thanks[0], fontStack }),
+    thanks2: makeTextPattern('皆得所愿', { ...ts.line2, colors: theme.thanks[1], fontStack }),
   };
 }
 
@@ -674,6 +675,7 @@ function startShow() {
   // 6. 收尾齐放（在最后一张照片之后）
   const C = lastLaunch + TIMELINE.finaleClosingDelay;
   const thanksT = lastLaunch + TIMELINE.finaleThanksDelay;
+  const thanksT2 = thanksT + TIMELINE.finaleThanksStagger;
   beatPlan = buildBeatPlan(lastLaunch + TIMELINE.finaleReplayDelay, C, thanksT);
   beatNext = 0;
   at(C - 0.6, () => hidePhotoCards());
@@ -690,12 +692,13 @@ function startShow() {
     fireworks.maxAmbient = L.closingAmbientMax;
     fireworks.setAmbientInterval(0.55, 1.25);
   });
-  // 7. 收尾齐放之后：“谢谢观看”文字烟花在画面中央成形，作为终章告别
+  // 7. 收尾齐放之后：“2027 / 皆得所愿”两行文字烟花依次在画面中央成形，作为终章告别
   at(thanksT - 0.35, () => {
     fireworks.maxAmbient = L.thanksAmbientMax;
     fireworks.setAmbientInterval(1.4, 2.6);
   });
-  at(thanksT, () => fireworks.launchShapeShell(patterns.thanks, v3(L.pos.thanks), THANKS_SHELL));
+  at(thanksT, () => fireworks.launchShapeShell(patterns.thanks1, v3(L.pos.line1), THANKS_SHELL));
+  at(thanksT2, () => fireworks.launchShapeShell(patterns.thanks2, v3(L.pos.line2), THANKS_SHELL));
   const finishEnding = () => {
     replayBtn.hidden = false;
     recorder.stop();
