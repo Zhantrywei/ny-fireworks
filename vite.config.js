@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { defineConfig } from 'vite';
+import { defineConfig, loadEnv } from 'vite';
 
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
@@ -67,24 +67,11 @@ function assetsPlugin() {
   };
 }
 
-const UMAMI_DEV = {
-  src: 'http://localhost:3000/script.js',
-  websiteId: '00000000-0000-0000-0000-000000000000',
-};
-const UMAMI_BUILD = {
-  src: '/script.js',
-  websiteId: '87b34b5e-84a2-45e7-9ef0-2f27696c5f4a',
-};
-
-function umamiPlugin() {
-  let isBuild = false;
+function umamiPlugin({ src = '', websiteId = '' }) {
   return {
     name: 'ny-fireworks-umami',
-    configResolved(config) {
-      isBuild = config.command === 'build';
-    },
     transformIndexHtml(html) {
-      const { src, websiteId } = isBuild ? UMAMI_BUILD : UMAMI_DEV;
+      if (!src || !websiteId) return html;
       return html.replace(
         '<!-- umami-analytics -->',
         `<script defer src="${src}" data-website-id="${websiteId}"></script>`,
@@ -93,7 +80,20 @@ function umamiPlugin() {
   };
 }
 
-export default defineConfig({
-  plugins: [assetsPlugin(), umamiPlugin()],
-  server: { port: 5173, host: '0.0.0.0' },
+export default defineConfig(({ command, mode }) => {
+  const env = loadEnv(mode, root, '');
+  const umami =
+    command === 'build'
+      ? {
+          src: env.UMAMI_BUILD_SRC || '/script.js',
+          websiteId: env.UMAMI_BUILD_WEBSITE_ID || '87b34b5e-84a2-45e7-9ef0-2f27696c5f4a',
+        }
+      : {
+          src: env.UMAMI_DEV_SRC || '',
+          websiteId: env.UMAMI_DEV_WEBSITE_ID || '',
+        };
+  return {
+    plugins: [assetsPlugin(), umamiPlugin(umami)],
+    server: { port: 5173, host: '0.0.0.0' },
+  };
 });
