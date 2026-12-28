@@ -308,7 +308,11 @@ const recordCloseBtn = document.getElementById('recordCloseBtn');
 const recordYesBtn = document.getElementById('recordYes');
 const recordNoBtn = document.getElementById('recordNo');
 const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
+const orientationBtns = Array.from(document.querySelectorAll('.orientation-opt'));
 let recordQuality = 'hd';
+let recordOrientation = layoutKey;
+let recordOrientationTouched = false;
+let recordAskReturnFocus = startBtn;
 let recordStarting = false;
 const replayActionsEl = document.getElementById('replayActions');
 const replayBtn = document.getElementById('replayBtn');
@@ -414,7 +418,7 @@ function setCardPlacement(card, spec) {
 }
 
 function updateQualityLabels() {
-  const texts = QUALITY_TEXT[layoutKey];
+  const texts = QUALITY_TEXT[recordOrientation] || QUALITY_TEXT[layoutKey];
   for (const btn of qualityBtns) {
     const text = texts[btn.dataset.quality];
     if (!text) continue;
@@ -423,15 +427,25 @@ function updateQualityLabels() {
   }
 }
 
+function updateOrientationUI() {
+  for (const btn of orientationBtns) {
+    const on = btn.dataset.orientation === recordOrientation;
+    btn.classList.toggle('active', on);
+    btn.setAttribute('aria-checked', on ? 'true' : 'false');
+  }
+}
+
 function applyLayout(key) {
   layoutKey = key;
   layout = LAYOUTS[key];
+  if (!recordOrientationTouched) recordOrientation = key;
   document.documentElement.classList.toggle('portrait', key === 'portrait');
   stageEl.style.setProperty('--card-max-w', String(layout.photo.maxW));
   stageEl.style.setProperty('--card-max-h', String(layout.photo.maxH));
   photoCards.forEach((card, i) => setCardPlacement(card, layout.photo.cards[i]));
   buildPatterns();
   fireworks.setHorizontalScale(layout.burstXScale);
+  updateOrientationUI();
   updateQualityLabels();
   updateViewport();
 }
@@ -1856,15 +1870,27 @@ async function beginShow() {
   if (!checkShowReady(true)) return;
   introEl.classList.add('hidden');
   recordAskEl.classList.add('hidden');
+  if (!recording) syncOrientation();
   await audio.unlock();
   await audioReady;
   startShow();
 }
 
+function openRecordAsk(returnFocus = startBtn) {
+  if (!CanvasRecorder.supported()) return false;
+  recordAskReturnFocus = returnFocus;
+  if (!recordOrientationTouched) recordOrientation = layoutKey;
+  updateOrientationUI();
+  updateQualityLabels();
+  recordAskEl.classList.remove('hidden');
+  return true;
+}
+
 function closeRecordAsk() {
   if (recordStarting || recordAskEl.classList.contains('hidden')) return;
   recordAskEl.classList.add('hidden');
-  if (typeof startBtn.focus === 'function') startBtn.focus();
+  const target = recordAskReturnFocus && !recordAskReturnFocus.hidden ? recordAskReturnFocus : startBtn;
+  if (typeof target.focus === 'function') target.focus();
 }
 
 startBtn.addEventListener('click', () => {
@@ -1878,8 +1904,7 @@ startBtn.addEventListener('click', () => {
     showToast('请先补传对应的 beats.json 或 BGM，或恢复内置音乐', 4600);
     return;
   }
-  if (CanvasRecorder.supported()) recordAskEl.classList.remove('hidden');
-  else beginShow();
+  if (!openRecordAsk(startBtn)) beginShow();
 });
 
 recordCloseBtn.addEventListener('click', closeRecordAsk);
@@ -1891,8 +1916,19 @@ recordNoBtn.addEventListener('click', () => {
   beginShow();
 });
 
+orientationBtns.forEach((btn) => {
+  btn.addEventListener('click', () => {
+    if (recordStarting) return;
+    recordOrientation = btn.dataset.orientation === 'portrait' ? 'portrait' : 'landscape';
+    recordOrientationTouched = true;
+    updateOrientationUI();
+    updateQualityLabels();
+  });
+});
+
 qualityBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
+    if (recordStarting) return;
     recordQuality = btn.dataset.quality || 'hd';
     qualityBtns.forEach((b) => {
       const on = b === btn;
@@ -1910,8 +1946,10 @@ recordYesBtn.addEventListener('click', async () => {
   recordNoBtn.disabled = true;
   let ok = false;
   try {
-    // 按打开时的屏幕方向选择横屏或竖屏录制档位
-    const portraitRec = layoutKey === 'portrait';
+    // 按弹窗中选择的视频方向切换演出布局与录制档位（PC 也可直接录竖屏）
+    const targetOrientation = recordOrientation === 'portrait' ? 'portrait' : 'landscape';
+    const portraitRec = targetOrientation === 'portrait';
+    if (layoutKey !== targetOrientation) applyLayout(targetOrientation);
     const profKey = portraitRec ? (recordQuality === 'qhd' ? 'portraitQhd' : 'portraitHd') : recordQuality;
     const prof = RECORD_PROFILES[profKey] || RECORD_PROFILES[portraitRec ? 'portraitHd' : 'hd'];
 
@@ -1955,6 +1993,7 @@ recordYesBtn.addEventListener('click', async () => {
 
 replayBtn.addEventListener('click', async () => {
   if (!checkShowReady()) return;
+  if (openRecordAsk(replayBtn)) return;
   if (!recording) syncOrientation();
   await audioReady;
   startShow();

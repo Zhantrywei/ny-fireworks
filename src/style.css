@@ -914,6 +914,68 @@ body.photo-dragging .media-card * {
   color: rgba(236, 240, 255, 0.78);
 }
 
+.record-orientation {
+  display: flex;
+  gap: 10px;
+  justify-content: center;
+  width: 100%;
+  max-width: 440px;
+  margin: 0 0 16px;
+}
+
+.orientation-opt {
+  flex: 1 1 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 8px 14px 9px;
+  font-family: var(--font-cute);
+  cursor: pointer;
+  color: rgba(236, 240, 255, 0.72);
+  background: rgba(18, 32, 60, 0.45);
+  border: 1px solid rgba(255, 216, 150, 0.24);
+  border-radius: 14px;
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+}
+
+.orientation-opt:hover {
+  background: rgba(26, 44, 78, 0.62);
+  border-color: rgba(255, 216, 150, 0.55);
+}
+
+.orientation-opt .o-name {
+  font-size: 15px;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #fff3d6;
+}
+
+.orientation-opt .o-meta {
+  font-size: 11px;
+  letter-spacing: 0.04em;
+  opacity: 0.72;
+}
+
+.orientation-opt.active {
+  color: #fff6ea;
+  background: linear-gradient(135deg, rgba(255, 233, 184, 0.2) 0%, rgba(255, 158, 201, 0.16) 100%);
+  border-color: #ffd98a;
+  box-shadow:
+    0 0 20px rgba(255, 190, 120, 0.24),
+    inset 0 0 0 1px rgba(255, 233, 184, 0.28);
+}
+
+.orientation-opt.active .o-name {
+  color: #ffe9b8;
+}
+
+.orientation-opt:focus-visible,
+.quality-opt:focus-visible {
+  outline: 2px solid rgba(255, 220, 160, 0.85);
+  outline-offset: 2px;
+}
+
 .record-quality {
   display: flex;
   gap: 12px;
@@ -1266,6 +1328,23 @@ body.photo-dragging .media-card * {
     display: none;
   }
 
+  .record-orientation {
+    gap: 8px;
+    margin-bottom: 12px;
+  }
+
+  .orientation-opt {
+    padding: 7px 10px 8px;
+  }
+
+  .orientation-opt .o-name {
+    font-size: 14px;
+  }
+
+  .orientation-opt .o-meta {
+    font-size: 10px;
+  }
+
   .record-quality {
     flex-direction: column;
     align-items: stretch;
@@ -1514,6 +1593,25 @@ body.photo-dragging .media-card * {
     margin: 6px 0 10px;
     font-size: 12px;
     line-height: 1.55;
+  }
+
+  .record-orientation {
+    gap: 8px;
+    max-width: 380px;
+    margin-bottom: 10px;
+  }
+
+  .orientation-opt {
+    padding: 5px 10px 6px;
+    border-radius: 12px;
+  }
+
+  .orientation-opt .o-name {
+    font-size: 13px;
+  }
+
+  .orientation-opt .o-meta {
+    font-size: 10px;
   }
 
   .record-quality {
