@@ -182,6 +182,14 @@ export const RECORD_FADE = {
   holdBlack: 0.2,
 };
 
+// 旋转横屏录屏：开头整段播放逆时针旋转手机的引导视频（public/videos/rotate90.mp4），最后 crossfade 秒叠化到旋转 90° 的横屏演出
+export const ROTATE_HINT = {
+  src: '/videos/rotate90.mp4',
+  crossfade: 0.6,
+  fallbackDuration: 3.07,
+  readyTimeout: 2500,
+};
+
 // 节拍烟花：跟随 beats.json 的拍点发射（默认内置 src/beats.json，也可由用户上传 BGM + beats.json 接管），发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍加大）
 export const BEAT_FIREWORKS = {
   enabled: true,

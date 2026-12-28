@@ -57,6 +57,19 @@ html.recording * {
   cursor: none !important;
 }
 
+/* 旋转横屏录屏开头的引导视频：录制时同步在屏幕上预览并在叠化时淡出；不参与录制画布 */
+.rotate-hint-video {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: contain;
+  background: #000;
+  z-index: 15;
+  opacity: 0;
+  pointer-events: none;
+}
+
 /* 终章照片卡片：位置/倾斜内联设置（横屏左右并排、竖屏上下堆叠）；真实图片 + 圆角 + 暖金边框与柔光 */
 /* 尺寸比例相对舞台短边 --sm，与 composite.js 的录制合成保持一致 */
 .photo-card {
@@ -919,7 +932,7 @@ body.photo-dragging .media-card * {
   gap: 10px;
   justify-content: center;
   width: 100%;
-  max-width: 440px;
+  max-width: 500px;
   margin: 0 0 16px;
 }
 
@@ -928,8 +941,9 @@ body.photo-dragging .media-card * {
   display: flex;
   flex-direction: column;
   align-items: center;
+  justify-content: center;
   gap: 2px;
-  padding: 8px 14px 9px;
+  padding: 8px 10px 9px;
   font-family: var(--font-cute);
   cursor: pointer;
   color: rgba(236, 240, 255, 0.72);
@@ -953,6 +967,7 @@ body.photo-dragging .media-card * {
 
 .orientation-opt .o-meta {
   font-size: 11px;
+  line-height: 1.35;
   letter-spacing: 0.04em;
   opacity: 0.72;
 }
@@ -1329,12 +1344,18 @@ body.photo-dragging .media-card * {
   }
 
   .record-orientation {
+    flex-wrap: wrap;
     gap: 8px;
     margin-bottom: 12px;
   }
 
   .orientation-opt {
+    flex: 1 1 calc(50% - 4px);
     padding: 7px 10px 8px;
+  }
+
+  .orientation-opt[data-orientation='rotated'] {
+    flex-basis: 100%;
   }
 
   .orientation-opt .o-name {
@@ -1596,14 +1617,20 @@ body.photo-dragging .media-card * {
   }
 
   .record-orientation {
+    flex-wrap: nowrap;
     gap: 8px;
-    max-width: 380px;
+    max-width: 420px;
     margin-bottom: 10px;
   }
 
   .orientation-opt {
-    padding: 5px 10px 6px;
+    flex: 1 1 0;
+    padding: 5px 8px 6px;
     border-radius: 12px;
+  }
+
+  .orientation-opt[data-orientation='rotated'] {
+    flex-basis: 0;
   }
 
   .orientation-opt .o-name {

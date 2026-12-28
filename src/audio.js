@@ -24,6 +24,8 @@ export class AudioManager {
     this.bgmStartAt = 0;
     this.crowdSource = null;
     this.wantBgm = false;
+    this.sfxBus = null;
+    this.sfxMuted = false;
     this.lastBoomAt = -1;
     this.bgmVolume = bgmVolume;
     this.bgmFadeIn = bgmFadeIn;
@@ -42,6 +44,9 @@ export class AudioManager {
     this.master = this.ctx.createGain();
     this.master.gain.value = 0.9;
     this.master.connect(this.ctx.destination);
+    this.sfxBus = this.ctx.createGain();
+    this.sfxBus.gain.value = this.sfxMuted ? 0 : 1;
+    this.sfxBus.connect(this.master);
     if (typeof this.ctx.createDynamicsCompressor === 'function') {
       const limiter = this.ctx.createDynamicsCompressor();
       limiter.threshold.value = -3;
@@ -151,6 +156,25 @@ export class AudioManager {
 
   bgmDuration() {
     return this.bgmBuffer ? this.bgmBuffer.duration : 0;
+  }
+
+  // 引导期间静音烟花音效：静音时换掉 SFX 总线，立即掐断仍在播放的升空/爆炸尾音
+  setSfxMuted(muted) {
+    const on = !!muted;
+    if (this.sfxMuted === on) return;
+    this.sfxMuted = on;
+    if (!this.ctx || !this.master) return;
+    const prev = this.sfxBus;
+    if (prev) {
+      try {
+        prev.disconnect();
+      } catch {
+        /* ignore */
+      }
+    }
+    this.sfxBus = this.ctx.createGain();
+    this.sfxBus.gain.value = on ? 0 : 1;
+    this.sfxBus.connect(this.master);
   }
 
   // 必须在用户点击后调用：解锁 AudioContext（BGM 由 startShow 里的 startBgm 从头播放）
@@ -316,6 +340,7 @@ export class AudioManager {
 
   // 人群倒计时人声（同步 BGM）：整段播放一次，与烟花发射/爆炸音效叠加，不循环
   startCrowd() {
+    if (this.sfxMuted) return;
     this.stopCrowd();
     if (!this.ctx || !this.crowdBuffer) return;
     const src = this.ctx.createBufferSource();
@@ -344,7 +369,7 @@ export class AudioManager {
 
   // 火箭升空音效：按火箭飞行时长 dur 缩放播放速率，并在到达顶点时淡出，避免拖过爆炸声
   launch(power = 1, dur = 0.8) {
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.sfxMuted || !this.ctx || this.ctx.state !== 'running') return;
     const t = this.ctx.currentTime;
     if (this.launchBuffers.length) {
       const buf = this.launchBuffers[(Math.random() * this.launchBuffers.length) | 0];
@@ -358,7 +383,7 @@ export class AudioManager {
       g.gain.setValueAtTime(vol, t);
       g.gain.setValueAtTime(vol, end - 0.07);
       g.gain.linearRampToValueAtTime(0.0001, end);
-      src.connect(g).connect(this.master);
+      src.connect(g).connect(this.sfxBus || this.master);
       src.start(t);
       src.stop(end + 0.02);
     } else {
@@ -381,13 +406,13 @@ export class AudioManager {
     g.gain.setValueAtTime(0.0001, t);
     g.gain.exponentialRampToValueAtTime(0.2 * power, t + dur * 0.3);
     g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
-    src.connect(bp).connect(g).connect(this.master);
+    src.connect(bp).connect(g).connect(this.sfxBus || this.master);
     src.start(t);
     src.stop(t + dur + 0.02);
   }
 
   boom(power = 1) {
-    if (!this.ctx || this.ctx.state !== 'running') return;
+    if (this.sfxMuted || !this.ctx || this.ctx.state !== 'running') return;
     const now = this.ctx.currentTime;
     if (now - this.lastBoomAt < 0.045) return;
     this.lastBoomAt = now;
@@ -398,7 +423,7 @@ export class AudioManager {
       src.playbackRate.value = 0.92 + Math.random() * 0.18;
       const g = this.ctx.createGain();
       g.gain.value = this.sfxVolume * power * (0.72 + Math.random() * 0.28);
-      src.connect(g).connect(this.master);
+      src.connect(g).connect(this.sfxBus || this.master);
       src.start();
     } else {
       this.synthBoom(power);
@@ -415,7 +440,7 @@ export class AudioManager {
     const og = ctx.createGain();
     og.gain.setValueAtTime(0.45 * power, t);
     og.gain.exponentialRampToValueAtTime(0.0001, t + 0.42);
-    osc.connect(og).connect(this.master);
+    osc.connect(og).connect(this.sfxBus || this.master);
     osc.start(t);
     osc.stop(t + 0.46);
 
@@ -430,7 +455,7 @@ export class AudioManager {
     ng.gain.setValueAtTime(0.0001, t);
     ng.gain.exponentialRampToValueAtTime(0.5 * power, t + 0.012);
     ng.gain.exponentialRampToValueAtTime(0.0001, t + 0.58);
-    noise.connect(lp).connect(ng).connect(this.master);
+    noise.connect(lp).connect(ng).connect(this.sfxBus || this.master);
     noise.start(t);
     noise.stop(t + 0.62);
   }

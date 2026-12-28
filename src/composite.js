@@ -30,30 +30,74 @@ export class StageCompositor {
   }
 
   // source：WebGL 画布；cards：photoCards（含 left/top/tilt/img/vis）；cssW/cssH：录制时舞台的 CSS 尺寸；photo：当前布局的卡片尺寸上限
-  draw(source, cards, cssW, cssH, photo) {
+  // rotated=true：把横屏舞台顺时针旋转 90° 写入竖屏画布（横屏顶部朝输出右侧，观众逆时针旋转手机 90° 后画面正立）
+  draw(source, cards, cssW, cssH, photo, rotated = false) {
     const ctx = this.ctx;
     const W = this.width;
     const H = this.height;
+    ctx.globalAlpha = 1;
     ctx.fillStyle = '#02050d';
     ctx.fillRect(0, 0, W, H);
-    ctx.drawImage(source, 0, 0, W, H);
 
-    const fx = W / cssW;
-    const fy = H / cssH;
+    // 逻辑舞台尺寸：普通模式与输出画布一致；旋转模式为横屏（宽=输出高、高=输出宽）
+    const lw = rotated ? H : W;
+    const lh = rotated ? W : H;
+    ctx.save();
+    if (rotated) {
+      ctx.translate(W, 0);
+      ctx.rotate(Math.PI / 2);
+    }
+    ctx.drawImage(source, 0, 0, lw, lh);
+
+    const fx = lw / cssW;
+    const fy = lh / cssH;
     for (const card of cards) {
       const vis = card.vis;
       if (!vis || vis.opacity <= 0.001) continue;
       const img = card.img;
       if (!img.complete || !img.naturalWidth || !img.naturalHeight) continue;
-      const cache = this.cardCache(card, cssW, cssH, fx, fy, photo);
+      const cache = this.cardCache(card, cssW, cssH, fx, fy, photo, lw, lh);
       ctx.save();
       ctx.globalAlpha = Math.min(1, Math.max(0, vis.opacity));
-      ctx.translate(card.left * W, card.top * H);
+      ctx.translate(card.left * lw, card.top * lh);
       ctx.rotate((card.tilt * Math.PI) / 180);
       ctx.scale(vis.scale, vis.scale);
       ctx.drawImage(cache.canvas, -cache.cardW / 2 - cache.margin, -cache.cardH / 2 - cache.margin);
       ctx.restore();
     }
+    ctx.restore();
+  }
+
+  // 旋转横屏开头引导：整屏绘制引导视频（9:16），alpha<1 时叠化在当前合成画面之上
+  drawHint(video, alpha = 1) {
+    const ctx = this.ctx;
+    const W = this.width;
+    const H = this.height;
+    const a = Math.min(1, Math.max(0, alpha));
+    if (!video || video.readyState < 2 || !video.videoWidth || !video.videoHeight) {
+      if (a >= 1) {
+        ctx.globalAlpha = 1;
+        ctx.fillStyle = '#000';
+        ctx.fillRect(0, 0, W, H);
+      }
+      return false;
+    }
+    ctx.save();
+    ctx.globalAlpha = a;
+    if (a >= 1) {
+      ctx.fillStyle = '#000';
+      ctx.fillRect(0, 0, W, H);
+    }
+    const vw = video.videoWidth;
+    const vh = video.videoHeight;
+    const s = Math.min(W / vw, H / vh);
+    const dw = vw * s;
+    const dh = vh * s;
+    ctx.imageSmoothingEnabled = true;
+    ctx.imageSmoothingQuality = 'high';
+    ctx.drawImage(video, (W - dw) / 2, (H - dh) / 2, dw, dh);
+    ctx.restore();
+    return true;
   }
 
   // 录屏结尾：把当前合成画面冻结为快照，随后 drawFade 在快照上叠黑色遮罩渐暗
@@ -84,11 +128,11 @@ export class StageCompositor {
   }
 
   // 同一张照片的卡片内容（渐变金边 + 圆角照片 + 光晕/投影）缓存成离屏画布，换照片或换横竖屏布局时重建
-  cardCache(card, cssW, cssH, fx, fy, photo) {
+  cardCache(card, cssW, cssH, fx, fy, photo, lw = this.width, lh = this.height) {
     const metrics = card.metrics || photo || { maxW: 0.33, maxH: 0.64 };
     const img = card.img;
     const src = img.currentSrc || img.src;
-    const key = `${src}|${img.naturalWidth}x${img.naturalHeight}|${cssW}x${cssH}|${this.width}x${this.height}|${metrics.maxW}x${metrics.maxH}`;
+    const key = `${src}|${img.naturalWidth}x${img.naturalHeight}|${cssW}x${cssH}|${lw}x${lh}|${metrics.maxW}x${metrics.maxH}`;
     if (card._cache && card._cache.key === key) return card._cache;
 
     const k = (fx + fy) / 2;
@@ -109,7 +153,7 @@ export class StageCompositor {
     const radiusInnerX = PHOTO_CARD_STYLE.radiusInner * smCss * fx;
     const radiusInnerY = PHOTO_CARD_STYLE.radiusInner * smCss * fy;
 
-    const margin = Math.ceil(0.1 * this.height);
+    const margin = Math.ceil(0.1 * lh);
     const c = document.createElement('canvas');
     c.width = Math.ceil(cardW + 2 * margin);
     c.height = Math.ceil(cardH + 2 * margin);

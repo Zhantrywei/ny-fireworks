@@ -23,6 +23,7 @@ import {
   CROWD_BGM,
   BGM,
   RECORD_FADE,
+  ROTATE_HINT,
   TEXT_COLOR_THEMES,
 } from './config.js';
 import builtinBeats from './beats.json';
@@ -104,6 +105,8 @@ const audioReady = audio.init();
 
 const TAN_HALF_FOV = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
 let recording = false;
+let recordMode = 'landscape'; // 当前录制方向：landscape | portrait | rotated
+let recordHint = null; // 旋转横屏引导播放状态
 let recordCss = { w: 1920, h: 1080 };
 let compositor = null;
 let audioMix = null;
@@ -146,11 +149,14 @@ function updateViewport() {
   refreshPhotoCardSizes();
 }
 
-// 画布流录制期间：3D 舞台按 prof.renderScale 倍渲染（横屏 1080p 档为 2x = 3840×2160，再缩到 1920×1080；竖屏档为原生渲染），
+// 画布流录制期间：3D 舞台按 prof.renderScale 倍渲染（横屏 1080p 与旋转横屏 1080p 为 2x 超采样，竖屏档为原生渲染），
 // 编码分辨率固定为档位输出尺寸，CSS 仍铺满舞台；全屏切换 / 窗口 resize 不会改动舞台像素尺寸
 function applyRecordingStage(prof) {
-  const rw = prof.width * prof.renderScale;
-  const rh = prof.height * prof.renderScale;
+  // 旋转横屏的输出画布是竖屏 9:16，但 3D 舞台本身按横屏 16:9 渲染后再旋转写入
+  const baseW = prof.rotated ? prof.height : prof.width;
+  const baseH = prof.rotated ? prof.width : prof.height;
+  const rw = baseW * prof.renderScale;
+  const rh = baseH * prof.renderScale;
   renderer.setPixelRatio(1);
   renderer.setSize(rw, rh, false);
   // 画布 CSS 铺满舞台（全屏后视口尺寸可能与窗口不同，不能沿用像素内联宽高）
@@ -158,7 +164,7 @@ function applyRecordingStage(prof) {
   canvas.style.height = '100%';
   composer.setPixelRatio(1);
   composer.setSize(rw, rh);
-  camera.aspect = prof.width / prof.height;
+  camera.aspect = baseW / baseH;
   camera.updateProjectionMatrix();
   fireworks.setViewport(rh, TAN_HALF_FOV);
   rockets.setViewport(rh, TAN_HALF_FOV);
@@ -166,7 +172,10 @@ function applyRecordingStage(prof) {
 
 function restoreStage() {
   recording = false;
+  recordMode = 'landscape';
   recordFade = null;
+  clearRecordHint();
+  audio.setSfxMuted(false);
   if (compositor) compositor.clearFade();
   document.documentElement.classList.remove('recording');
   if (document.fullscreenElement && document.exitFullscreen) {
@@ -309,6 +318,8 @@ const recordYesBtn = document.getElementById('recordYes');
 const recordNoBtn = document.getElementById('recordNo');
 const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
 const orientationBtns = Array.from(document.querySelectorAll('.orientation-opt'));
+const rotateHintVideoEl = document.getElementById('rotateHintVideo');
+let hintReadyPromise = null;
 let recordQuality = 'hd';
 let recordOrientation = layoutKey;
 let recordOrientationTouched = false;
@@ -406,6 +417,10 @@ const QUALITY_TEXT = {
     hd: ['1080p 竖屏', '30fps · 1080×1920（推荐）'],
     qhd: ['2K 竖屏', '30fps · 1440×2560 · 文件更大'],
   },
+  rotated: {
+    hd: ['1080p 旋转横屏', '30fps · 1080×1920 · 2x 渲染（推荐）'],
+    qhd: ['2K 旋转横屏', '30fps · 1440×2560 · 文件更大'],
+  },
 };
 
 function setCardPlacement(card, spec) {
@@ -433,6 +448,108 @@ function updateOrientationUI() {
     btn.classList.toggle('active', on);
     btn.setAttribute('aria-checked', on ? 'true' : 'false');
   }
+}
+
+// ---------- 旋转横屏开头引导视频（public/videos/rotate90.mp4） ----------
+function ensureRotateHintLoaded() {
+  if (!rotateHintVideoEl) return Promise.resolve(false);
+  if (hintReadyPromise) return hintReadyPromise;
+  hintReadyPromise = new Promise((resolve) => {
+    const v = rotateHintVideoEl;
+    let settled = false;
+    let timer = 0;
+    const finish = (ok) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      v.removeEventListener('loadeddata', onReady);
+      v.removeEventListener('canplay', onReady);
+      v.removeEventListener('error', onFail);
+      resolve(ok);
+    };
+    const onReady = () => finish(true);
+    const onFail = () => finish(false);
+    timer = setTimeout(() => finish(v.readyState >= 2 && v.videoWidth > 0), ROTATE_HINT.readyTimeout);
+    v.addEventListener('loadeddata', onReady);
+    v.addEventListener('canplay', onReady);
+    v.addEventListener('error', onFail);
+    v.muted = true;
+    v.playsInline = true;
+    if (!v.getAttribute('src')) v.src = ROTATE_HINT.src;
+    if (v.readyState >= 2 && v.videoWidth > 0) finish(true);
+    else if (v.error) finish(false);
+    else {
+      try {
+        v.load();
+      } catch {
+        finish(false);
+      }
+    }
+  });
+  hintReadyPromise.then((ok) => {
+    if (!ok) hintReadyPromise = null;
+  });
+  return hintReadyPromise;
+}
+
+async function prepareRotateHint() {
+  let ok = false;
+  try {
+    ok = await ensureRotateHintLoaded();
+  } catch {
+    ok = false;
+  }
+  const v = rotateHintVideoEl;
+  if (!ok || !v || v.error || !v.videoWidth) return false;
+  try {
+    v.pause();
+    if (v.currentTime > 0.001) {
+      await new Promise((resolve) => {
+        let settled = false;
+        const finish = () => {
+          if (settled) return;
+          settled = true;
+          v.removeEventListener('seeked', finish);
+          clearTimeout(timer);
+          resolve();
+        };
+        const timer = setTimeout(finish, 400);
+        v.addEventListener('seeked', finish);
+        v.currentTime = 0;
+      });
+    }
+  } catch {
+    return false;
+  }
+  return v.readyState >= 2 && !v.error;
+}
+
+function rotateHintDuration() {
+  const d = rotateHintVideoEl ? rotateHintVideoEl.duration : 0;
+  return Number.isFinite(d) && d > 0.5 ? d : ROTATE_HINT.fallbackDuration;
+}
+
+function setRotateHintPreview(alpha) {
+  if (!rotateHintVideoEl) return;
+  const a = Math.min(1, Math.max(0, alpha));
+  rotateHintVideoEl.style.opacity = a <= 0.001 ? '0' : String(a);
+}
+
+function clearRecordHint() {
+  if (rotateHintVideoEl) {
+    try {
+      rotateHintVideoEl.pause();
+    } catch {
+      /* ignore */
+    }
+    rotateHintVideoEl.style.opacity = '0';
+  }
+  recordHint = null;
+}
+
+function drawRecordScene() {
+  if (!compositor) return;
+  compositor.draw(renderer.domElement, photoCards, recordCss.w, recordCss.h, layout.photo, recordMode === 'rotated');
 }
 
 function applyLayout(key) {
@@ -1135,6 +1252,7 @@ function startShow() {
   replayActionsEl.hidden = true;
   replayBtn.hidden = true;
   replayMediaBtn.hidden = true;
+  audio.setSfxMuted(false);
   fireworks.clearShapes();
   fireworks.clearSmoke();
   resetPhotoCards();
@@ -1919,7 +2037,8 @@ recordNoBtn.addEventListener('click', () => {
 orientationBtns.forEach((btn) => {
   btn.addEventListener('click', () => {
     if (recordStarting) return;
-    recordOrientation = btn.dataset.orientation === 'portrait' ? 'portrait' : 'landscape';
+    const next = btn.dataset.orientation;
+    recordOrientation = next === 'portrait' || next === 'rotated' ? next : 'landscape';
     recordOrientationTouched = true;
     updateOrientationUI();
     updateQualityLabels();
@@ -1945,17 +2064,32 @@ recordYesBtn.addEventListener('click', async () => {
   recordYesBtn.disabled = true;
   recordNoBtn.disabled = true;
   let ok = false;
+  let hintActive = false;
   try {
-    // 按弹窗中选择的视频方向切换演出布局与录制档位（PC 也可直接录竖屏）
-    const targetOrientation = recordOrientation === 'portrait' ? 'portrait' : 'landscape';
-    const portraitRec = targetOrientation === 'portrait';
+    // 按弹窗中选择的视频方向切换演出布局与录制档位（PC 也可直接录竖屏 / 旋转横屏）
+    const mode = recordOrientation === 'rotated' ? 'rotated' : recordOrientation === 'portrait' ? 'portrait' : 'landscape';
+    const targetOrientation = mode === 'portrait' ? 'portrait' : 'landscape';
+    const profKey =
+      mode === 'rotated'
+        ? recordQuality === 'qhd'
+          ? 'rotatedQhd'
+          : 'rotatedHd'
+        : mode === 'portrait'
+          ? recordQuality === 'qhd'
+            ? 'portraitQhd'
+            : 'portraitHd'
+          : recordQuality === 'qhd'
+            ? 'qhd'
+            : 'hd';
+    const fallbackKey = mode === 'rotated' ? 'rotatedHd' : mode === 'portrait' ? 'portraitHd' : 'hd';
+    const prof = RECORD_PROFILES[profKey] || RECORD_PROFILES[fallbackKey];
     if (layoutKey !== targetOrientation) applyLayout(targetOrientation);
-    const profKey = portraitRec ? (recordQuality === 'qhd' ? 'portraitQhd' : 'portraitHd') : recordQuality;
-    const prof = RECORD_PROFILES[profKey] || RECORD_PROFILES[portraitRec ? 'portraitHd' : 'hd'];
 
     // 全屏必须在点击手势内同步发起（隐藏鼠标天然成立：画布流本来就不含鼠标）；
     // 先锁住录制舞台，全屏切换引发的 resize 不会改动舞台像素尺寸
     recording = true;
+    recordMode = mode;
+    clearRecordHint();
     let fsReq = null;
     try {
       fsReq = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
@@ -1974,19 +2108,90 @@ recordYesBtn.addEventListener('click', async () => {
 
     document.documentElement.classList.add('recording');
     const box = layoutStageBox();
-    recordCss = { w: box.w || prof.width, h: box.h || prof.height };
+    recordCss = {
+      w: box.w || (prof.rotated ? prof.height : prof.width),
+      h: box.h || (prof.rotated ? prof.width : prof.height),
+    };
     if (!compositor || compositor.width !== prof.width || compositor.height !== prof.height) {
       compositor = new StageCompositor(prof.width, prof.height);
     }
+
+    // 旋转横屏：等引导视频可播后从头播放；加载失败则自动跳过引导直接录演出
+    let hintDuration = 0;
+    if (mode === 'rotated') {
+      let hintOk = false;
+      try {
+        hintOk = await prepareRotateHint();
+      } catch {
+        hintOk = false;
+      }
+      if (hintOk) hintDuration = rotateHintDuration();
+      else showToast('旋转引导视频加载失败，已跳过引导', 4200);
+    }
+
+    if (mode === 'rotated' && hintDuration > 0) {
+      // 提前解锁音频；引导期间保持静音（屏蔽环境烟花音效并停掉上一场残留），到叠化起点再 startShow 让演出与音乐从 0 开始
+      audio.stopBgm();
+      audio.stopCrowd();
+      audio.setSfxMuted(true);
+      try {
+        await audioReady;
+        await audio.unlock();
+      } catch {
+        /* ignore */
+      }
+      // 预绘第一帧引导画面，避免录制开头出现上一帧残留
+      if (compositor) {
+        try {
+          compositor.drawHint(rotateHintVideoEl, 1);
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+
     audioMix = audio.createRecordingStream();
     ok = recorder.start(compositor.canvas, audioMix, prof);
-    if (!ok) restoreStage();
+    if (!ok) {
+      restoreStage();
+    } else if (mode === 'rotated' && hintDuration > 0) {
+      hintActive = true;
+      introEl.classList.add('hidden');
+      recordAskEl.classList.add('hidden');
+      recordHint = {
+        duration: hintDuration,
+        crossfade: Math.min(ROTATE_HINT.crossfade, hintDuration),
+        showStarted: false,
+        playFailed: false,
+        lastCt: 0,
+        lastMoveAt: 0,
+      };
+      if (rotateHintVideoEl) {
+        try {
+          compositor.drawHint(rotateHintVideoEl, 1);
+        } catch {
+          /* ignore */
+        }
+        setRotateHintPreview(1);
+        try {
+          const p = rotateHintVideoEl.play();
+          if (p && typeof p.catch === 'function') {
+            p.catch(() => {
+              if (recordHint) recordHint.playFailed = true;
+            });
+          }
+        } catch {
+          recordHint.playFailed = true;
+        }
+      }
+    }
   } finally {
     recordStarting = false;
     recordCloseBtn.disabled = false;
     recordYesBtn.disabled = false;
     recordNoBtn.disabled = false;
   }
+  if (hintActive) return;
   beginShow();
   if (!ok) showToast('未能开启录屏，直接开始播放', 4200);
 });
@@ -2047,7 +2252,7 @@ function frame(now) {
   if (recording && compositor) {
     if (recordFade) {
       if (!recordFade.snapped) {
-        compositor.draw(renderer.domElement, photoCards, recordCss.w, recordCss.h, layout.photo);
+        drawRecordScene();
         compositor.snapshot();
         recordFade.snapped = true;
         recordFade.startMs = now;
@@ -2059,10 +2264,54 @@ function frame(now) {
         recordFade.finished = true;
         recordFade.finish();
       }
+    } else if (recordHint) {
+      // 旋转横屏：按引导视频自身的播放进度推进：整段播放引导 → 最后 crossfade 秒淡入叠化到旋转后的演出
+      // （演出与声音从叠化起点开始；无头/低帧率下视频进度落后墙钟也不会截断引导）
+      const hint = recordHint;
+      const v = rotateHintVideoEl;
+      const crossStart = Math.max(0, hint.duration - hint.crossfade);
+      const ct = v ? v.currentTime : hint.duration;
+      if (!hint.lastMoveAt) hint.lastMoveAt = now;
+      if (ct > hint.lastCt + 0.001 || ct < hint.lastCt - 0.05) {
+        hint.lastCt = ct;
+        hint.lastMoveAt = now;
+      }
+      const ended = !v || v.ended;
+      const stalled = hint.playFailed || (!ended && now - hint.lastMoveAt > 1600);
+      if (stalled) {
+        // 播放失败/停滞兜底：跳到演出画面，避免录屏卡在引导帧
+        if (!hint.showStarted) {
+          hint.showStarted = true;
+          startShow();
+        }
+        drawRecordScene();
+        clearRecordHint();
+      } else if (!hint.showStarted && ct < crossStart) {
+        compositor.drawHint(v, 1);
+        setRotateHintPreview(1);
+      } else {
+        if (!hint.showStarted) {
+          hint.showStarted = true;
+          startShow();
+        }
+        drawRecordScene();
+        const k = ended
+          ? 1
+          : hint.crossfade > 0
+            ? Math.min(1, Math.max(0, (ct - crossStart) / hint.crossfade))
+            : 1;
+        const hintAlpha = 1 - k;
+        if (hintAlpha > 0.001) {
+          compositor.drawHint(v, hintAlpha);
+          setRotateHintPreview(hintAlpha);
+        }
+        if (k >= 1) clearRecordHint();
+      }
     } else {
-      compositor.draw(renderer.domElement, photoCards, recordCss.w, recordCss.h, layout.photo);
+      drawRecordScene();
     }
   }
   requestAnimationFrame(frame);
 }
+ensureRotateHintLoaded();
 requestAnimationFrame(frame);

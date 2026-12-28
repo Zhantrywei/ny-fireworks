@@ -1,6 +1,6 @@
 // 画布流录制：画面取自合成画布的 captureStream，声音取自 WebAudio 的 MediaStreamDestination
 // 录制档位；renderScale 为 3D 舞台渲染倍数（2 = 舞台按 2 倍分辨率渲染后再缩到输出尺寸）
-// 横屏与竖屏各两档，按打开时的屏幕方向自动选择对应档位
+// 横屏 / 竖屏 / 旋转横屏各两档，按打开时的屏幕方向自动选择对应档位
 export const RECORD_PROFILES = {
   // 1080p 横屏：2x 超采样（舞台 3840×2160 → 缩到 1920×1080），60fps，16 Mbps
   hd: { width: 1920, height: 1080, fps: 60, bitrate: 16_000_000, renderScale: 2 },
@@ -10,6 +10,10 @@ export const RECORD_PROFILES = {
   portraitHd: { width: 1080, height: 1920, fps: 30, bitrate: 12_000_000, renderScale: 1 },
   // 2K 竖屏：1440×2560 原生渲染，30fps，20 Mbps
   portraitQhd: { width: 1440, height: 2560, fps: 30, bitrate: 20_000_000, renderScale: 1 },
+  // 1080p 旋转横屏：横屏舞台 2x 超采样（3840×2160）→ 顺时针旋转 90° 缩到 1080×1920，30fps，12 Mbps
+  rotatedHd: { width: 1080, height: 1920, fps: 30, bitrate: 12_000_000, renderScale: 2, rotated: true },
+  // 2K 旋转横屏：横屏舞台 2560×1440 原生渲染 → 顺时针旋转 90° 到 1440×2560，30fps，20 Mbps
+  rotatedQhd: { width: 1440, height: 2560, fps: 30, bitrate: 20_000_000, renderScale: 1, rotated: true },
 };
 
 // MediaRecorder 编码容器：优先 mp4（H.264 + AAC），不支持时回退 webm
