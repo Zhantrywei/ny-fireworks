@@ -43,7 +43,7 @@ for (const [name, value] of Object.entries({
 const canvas = document.getElementById('scene');
 const renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-renderer.setSize(window.innerWidth, window.innerHeight);
+renderer.setSize(window.innerWidth, window.innerHeight, false); // 不写内联宽高，让 canvas 始终跟随舞台的 100% 尺寸
 renderer.toneMapping = THREE.NeutralToneMapping;
 renderer.toneMappingExposure = 1.0;
 
@@ -448,7 +448,7 @@ function buildBeatPlan(showEnd, closingAt, thanksAt = Infinity) {
   const plan = [];
   const beatCfg = layout.beat;
   if (!beatCfg.enabled) return plan;
-  const { strong, normal, closingAvoidBefore, closingAvoidAfter, thanksQuietBefore, endMargin } = beatCfg;
+  const { strong, normal, openingQuietUntil, closingAvoidBefore, closingAvoidAfter, thanksQuietBefore, endMargin } = beatCfg;
   const avoidFrom = closingAt - closingAvoidBefore;
   const avoidTo = closingAt + closingAvoidAfter;
   const quietFrom = thanksAt - thanksQuietBefore;
@@ -456,6 +456,7 @@ function buildBeatPlan(showEnd, closingAt, thanksAt = Infinity) {
   const bx = layout.burstXScale;
   let strongIdx = 0;
   beats.beats_sec.forEach((time, i) => {
+    if (time < openingQuietUntil) return;
     if (time > showEnd - endMargin) return;
     if (time >= avoidFrom && time <= avoidTo) return;
     if (time >= quietFrom) return;

@@ -184,6 +184,7 @@ export const BEAT_FIREWORKS = {
     y: [20, 33],
     z: [-88, -74],
   },
+  openingQuietUntil: 5.9, // 开场静默截止：爆开时刻早于此秒数的拍点跳过（默认跳过前两拍，留给倒计时 1 和开场两行文字成形）
   closingAvoidBefore: 0.3, // 收尾齐放前多久停止节拍烟花
   closingAvoidAfter: 2.2, // 收尾齐放后多久恢复
   thanksQuietBefore: 0.5, // 终章“2027 皆得所愿”发射前多久停止节拍烟花（之后留给文字烟花直到重播）
