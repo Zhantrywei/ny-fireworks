@@ -38,6 +38,8 @@ import {
   loadCustomMusic,
   saveCustomMusic,
   clearCustomMusic,
+  loadBgmVolume,
+  saveBgmVolume,
   parseBeatsJson,
   mediaErrorMessage,
 } from './mediaStore.js';
@@ -302,11 +304,15 @@ const startHintEl = document.getElementById('startHint');
 const introMediaStatusEl = document.getElementById('introMediaStatus');
 const openMediaBtn = document.getElementById('openMediaBtn');
 const recordAskEl = document.getElementById('recordAsk');
+const recordCloseBtn = document.getElementById('recordCloseBtn');
 const recordYesBtn = document.getElementById('recordYes');
 const recordNoBtn = document.getElementById('recordNo');
 const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
 let recordQuality = 'hd';
+let recordStarting = false;
+const replayActionsEl = document.getElementById('replayActions');
 const replayBtn = document.getElementById('replayBtn');
+const replayMediaBtn = document.getElementById('replayMediaBtn');
 const toastEl = document.getElementById('toast');
 
 const mediaModalEl = document.getElementById('mediaModal');
@@ -325,7 +331,17 @@ const bgmInput = document.getElementById('bgmInput');
 const beatsInput = document.getElementById('beatsInput');
 const musicStatusEl = document.getElementById('musicStatus');
 const musicPendingEl = document.getElementById('musicPending');
+const bgmVolumeRow = document.getElementById('bgmVolumeRow');
+const bgmVolumeSlider = document.getElementById('bgmVolumeSlider');
+const bgmVolumeValue = document.getElementById('bgmVolumeValue');
 const mediaCardEl = mediaModalEl.querySelector('.media-card');
+const beatsHelpBtn = document.getElementById('beatsHelpBtn');
+const beatsHelpPopover = document.getElementById('beatsHelpPopover');
+const beatsHelpBackdrop = document.getElementById('beatsHelpBackdrop');
+const beatsHelpCloseBtn = document.getElementById('beatsHelpCloseBtn');
+const beatsPromptTextEl = document.getElementById('beatsPromptText');
+const copyBeatsPromptBtn = document.getElementById('copyBeatsPromptBtn');
+const copyBeatsPromptStatusEl = document.getElementById('copyBeatsPromptStatus');
 
 // 用户上传的照片与音乐（本地 IndexedDB，不经过服务器）
 const photoItems = [];
@@ -335,6 +351,9 @@ let musicBusy = false;
 let mediaReady = false;
 let mediaInit = null;
 let customMusic = null; // { bgmName, beatsName, size, duration, beats }
+let customBgmVolume = 1; // 自定义 BGM 音量倍数：1 = 100%，最高 MEDIA_LIMITS.maxBgmVolumeScale
+let bgmVolumeSaveTimer = 0;
+let bgmVolumeSaveToken = 0;
 let pendingBgm = null; // { name, size, blob, duration, buffer }
 let pendingBeats = null; // { name, text, preview }
 let activeBeats = builtinBeats;
@@ -342,6 +361,30 @@ let photoWarningTimer = 0;
 const PHOTO_DRAG_THRESHOLD = 5;
 const PHOTO_DRAG_EDGE = 46;
 const PHOTO_DRAG_MAX_SPEED = 16;
+
+const BEATS_AI_PROMPT = `你是一名音频节拍分析助手。请分析我上传的音频，提取节拍信息，并只输出一个合法的 JSON 对象，不要输出解释文字、Markdown 代码块符号或多余字段。
+
+输出字段：
+- bpm：数字，估算的每分钟节拍数
+- duration_sec：数字，音频总时长（秒）
+- beats_sec：数字数组，所有主要节拍的时间点（秒），从音频开头 0 秒开始计时，严格升序，不能超过音频总时长，数量控制在 1~2000 个
+- strong_beats_sec：数字数组，强拍/重拍的时间点，必须是 beats_sec 中出现过的值；无法判断时输出空数组 []
+
+要求：
+1. 时间单位统一为秒，可保留 2~3 位小数。
+2. 请尽量完整地给出整段音频的拍点，不要只给前几秒；如果无法精确检测，请根据节奏和 BPM 估算等间隔拍点。
+3. 输出必须能被 JSON.parse 直接解析，不要添加注释、Markdown 或额外说明。
+4. 严格按以下格式输出：
+{"bpm":120,"duration_sec":60,"beats_sec":[0.5,1.0,1.5,2.0],"strong_beats_sec":[0.5,2.5]}`;
+
+let beatsHelpOpen = false;
+let beatsHelpPinned = false;
+let beatsHelpHoverTimer = 0;
+let beatsHelpCloseTimer = 0;
+let beatsHelpClosedAt = -Infinity;
+let beatsCopyStatusTimer = 0;
+
+beatsPromptTextEl.textContent = BEATS_AI_PROMPT;
 
 // 照片卡片位置/倾斜由当前横竖屏布局写入（setCardPlacement），合成画布用同一组 left/top/tilt 复刻 DOM 卡片
 const photoCards = [
@@ -418,6 +461,12 @@ applyLayout(layoutKey);
 
 function showToast(text, ms = 4500) {
   toastEl.textContent = text;
+  if (!replayActionsEl.hidden && mediaModalEl.classList.contains('hidden')) {
+    const stackTop = replayActionsEl.getBoundingClientRect().top;
+    toastEl.style.setProperty('--toast-bottom', `${Math.max(96, Math.round(window.innerHeight - stackTop + 12))}px`);
+  } else {
+    toastEl.style.removeProperty('--toast-bottom');
+  }
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
@@ -503,6 +552,38 @@ function updateMusicUI() {
   if (musicBusy && !(pendingBgm && pendingBeats)) parts.push('正在读取并校验文件…');
   musicPendingEl.hidden = parts.length === 0;
   musicPendingEl.textContent = parts.join(' ');
+  updateBgmVolumeUI();
+}
+
+function bgmVolumePercent(value = customBgmVolume) {
+  return Math.round(Math.min(MEDIA_LIMITS.maxBgmVolumeScale, Math.max(0, value)) * 100);
+}
+
+function updateBgmVolumeUI() {
+  const pct = bgmVolumePercent();
+  bgmVolumeRow.hidden = !customMusic;
+  bgmVolumeSlider.disabled = !customMusic || musicBusy;
+  bgmVolumeSlider.value = String(pct);
+  bgmVolumeValue.textContent = `${pct}%`;
+}
+
+function readBgmVolumeFromSlider() {
+  const pct = Number(bgmVolumeSlider.value);
+  if (!Number.isFinite(pct)) return;
+  const maxPct = MEDIA_LIMITS.maxBgmVolumeScale * 100;
+  const clampedPct = Math.min(maxPct, Math.max(0, Math.round(pct)));
+  customBgmVolume = clampedPct / 100;
+  bgmVolumeValue.textContent = `${clampedPct}%`;
+  audio.setCustomBgmVolume(customBgmVolume);
+}
+
+async function persistBgmVolume() {
+  const token = ++bgmVolumeSaveToken;
+  try {
+    await saveBgmVolume(customBgmVolume);
+  } catch (err) {
+    if (token === bgmVolumeSaveToken) showToast(`音量已调整，但保存到本地失败：${mediaErrorMessage(err)}`, 4800);
+  }
 }
 
 function makePhotoItem(record) {
@@ -737,6 +818,7 @@ async function activateCustomMusic(bgm, beatsEntry, beats) {
     bgmBlob: bgm.blob,
   };
   await saveCustomMusic(record);
+  audio.setCustomBgmVolume(customBgmVolume);
   audio.setBgmBuffer(bgm.buffer);
   activeBeats = beats;
   customMusic = { bgmName: record.bgmName, beatsName: record.beatsName, size: record.size, duration: record.duration, beats };
@@ -763,6 +845,14 @@ async function initMedia() {
 
   try {
     await audioReady;
+    let savedVolume = 1;
+    try {
+      savedVolume = await loadBgmVolume();
+    } catch (err) {
+      console.warn(err);
+    }
+    customBgmVolume = savedVolume;
+    audio.setCustomBgmVolume(customBgmVolume);
     let saved = null;
     try {
       saved = await loadCustomMusic();
@@ -1028,7 +1118,9 @@ function startShow() {
     return;
   }
   pickThemePatterns();
+  replayActionsEl.hidden = true;
   replayBtn.hidden = true;
+  replayMediaBtn.hidden = true;
   fireworks.clearShapes();
   fireworks.clearSmoke();
   resetPhotoCards();
@@ -1268,7 +1360,9 @@ function startShow() {
   at(thanksT, () => fireworks.launchShapeShell(patterns.thanks1, v3(L.pos.line1), THANKS_SHELL));
   at(thanksT2, () => fireworks.launchShapeShell(patterns.thanks2, v3(L.pos.line2), THANKS_SHELL));
   const finishEnding = () => {
+    replayActionsEl.hidden = false;
     replayBtn.hidden = false;
+    replayMediaBtn.hidden = false;
     recorder.stop();
     fireworks.maxAmbient = L.postAmbientMax;
     fireworks.setAmbientInterval(1.2, 2.6);
@@ -1297,11 +1391,128 @@ function startShow() {
 }
 
 // ---------- 照片 / 音乐管理交互 ----------
+function clearBeatsHelpTimers() {
+  clearTimeout(beatsHelpHoverTimer);
+  clearTimeout(beatsHelpCloseTimer);
+  beatsHelpHoverTimer = 0;
+  beatsHelpCloseTimer = 0;
+}
+
+function positionBeatsHelp() {
+  if (!beatsHelpOpen) return;
+  const vw = window.innerWidth;
+  const vh = window.innerHeight;
+  const trigger = beatsHelpBtn.getBoundingClientRect();
+  const margin = 12;
+  const gap = 10;
+  const spaceBelow = vh - trigger.bottom - gap - margin;
+  const spaceAbove = trigger.top - gap - margin;
+  const sheet = vw <= 640 || vh <= 560 || Math.max(spaceBelow, spaceAbove) < 220;
+  beatsHelpPopover.classList.toggle('sheet', sheet);
+  if (sheet) {
+    beatsHelpPopover.style.left = '';
+    beatsHelpPopover.style.top = '';
+    beatsHelpPopover.style.maxHeight = '';
+    return;
+  }
+  beatsHelpPopover.style.maxHeight = '';
+  const natural = beatsHelpPopover.getBoundingClientRect();
+  const w = natural.width || 430;
+  const h = natural.height || 420;
+  const placeAbove = spaceBelow < h && spaceAbove > spaceBelow;
+  const maxHeight = Math.max(180, Math.min(560, Math.floor(placeAbove ? spaceAbove : spaceBelow)));
+  beatsHelpPopover.style.maxHeight = `${maxHeight}px`;
+  const actual = beatsHelpPopover.getBoundingClientRect();
+  let left = trigger.left + trigger.width / 2 - (actual.width || w) / 2;
+  left = Math.max(margin, Math.min(left, vw - (actual.width || w) - margin));
+  let top = placeAbove ? trigger.top - gap - actual.height : trigger.bottom + gap;
+  top = Math.max(margin, Math.min(top, vh - actual.height - margin));
+  beatsHelpPopover.style.left = `${Math.round(left)}px`;
+  beatsHelpPopover.style.top = `${Math.round(top)}px`;
+}
+
+function openBeatsHelp(pinned = false) {
+  clearBeatsHelpTimers();
+  if (pinned) beatsHelpPinned = true;
+  if (!beatsHelpOpen) {
+    beatsHelpOpen = true;
+    beatsHelpPopover.hidden = false;
+    beatsHelpBtn.setAttribute('aria-expanded', 'true');
+  }
+  beatsHelpBackdrop.hidden = !beatsHelpPinned;
+  positionBeatsHelp();
+}
+
+function closeBeatsHelp() {
+  clearBeatsHelpTimers();
+  if (!beatsHelpOpen && beatsHelpPopover.hidden) return;
+  beatsHelpOpen = false;
+  beatsHelpPinned = false;
+  beatsHelpClosedAt = performance.now();
+  beatsHelpPopover.hidden = true;
+  beatsHelpBackdrop.hidden = true;
+  beatsHelpPopover.classList.remove('sheet');
+  beatsHelpPopover.style.left = '';
+  beatsHelpPopover.style.top = '';
+  beatsHelpPopover.style.maxHeight = '';
+  beatsHelpBtn.setAttribute('aria-expanded', 'false');
+}
+
+function scheduleBeatsHelpClose() {
+  if (beatsHelpPinned || !beatsHelpOpen) return;
+  clearTimeout(beatsHelpCloseTimer);
+  beatsHelpCloseTimer = setTimeout(() => {
+    if (beatsHelpOpen && !beatsHelpPinned) closeBeatsHelp();
+  }, 170);
+}
+
+async function copyBeatsPrompt() {
+  let ok = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(BEATS_AI_PROMPT);
+      ok = true;
+    }
+  } catch {
+    ok = false;
+  }
+  if (!ok) {
+    const prevFocus = document.activeElement;
+    const ta = document.createElement('textarea');
+    ta.value = BEATS_AI_PROMPT;
+    ta.setAttribute('readonly', '');
+    ta.style.cssText = 'position:fixed;left:-9999px;top:0;opacity:0;';
+    document.body.appendChild(ta);
+    ta.select();
+    try {
+      ok = document.execCommand('copy');
+    } catch {
+      ok = false;
+    }
+    ta.remove();
+    if (prevFocus && typeof prevFocus.focus === 'function') prevFocus.focus();
+  }
+  if (!ok) {
+    copyBeatsPromptStatusEl.textContent = '复制失败，请手动选中';
+    showToast('复制失败，请手动选中提示词复制', 4200);
+    return;
+  }
+  copyBeatsPromptBtn.textContent = '已复制';
+  copyBeatsPromptStatusEl.textContent = '提示词已复制';
+  clearTimeout(beatsCopyStatusTimer);
+  beatsCopyStatusTimer = setTimeout(() => {
+    copyBeatsPromptBtn.textContent = '复制提示词';
+    copyBeatsPromptStatusEl.textContent = '';
+  }, 1800);
+  showToast('提示词已复制，可发给豆包等 AI 工具', 3200);
+}
+
 function openMediaModal() {
   mediaModalEl.classList.remove('hidden');
 }
 
 function closeMediaModal() {
+  closeBeatsHelp();
   if (photoDrag) finishPhotoDrag(false);
   mediaModalEl.classList.add('hidden');
 }
@@ -1414,12 +1625,77 @@ async function handleClearPhotos() {
 }
 
 openMediaBtn.addEventListener('click', openMediaModal);
+replayMediaBtn.addEventListener('click', openMediaModal);
 closeMediaBtn.addEventListener('click', closeMediaModal);
 mediaModalEl.addEventListener('click', (e) => {
   if (e.target === mediaModalEl) closeMediaModal();
 });
+beatsHelpBtn.addEventListener('pointerenter', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  if (performance.now() - beatsHelpClosedAt < 350) return;
+  clearTimeout(beatsHelpCloseTimer);
+  beatsHelpCloseTimer = 0;
+  if (beatsHelpOpen) return;
+  clearTimeout(beatsHelpHoverTimer);
+  beatsHelpHoverTimer = setTimeout(() => {
+    beatsHelpHoverTimer = 0;
+    if (!beatsHelpOpen) openBeatsHelp(false);
+  }, 120);
+});
+beatsHelpBtn.addEventListener('pointerleave', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  clearTimeout(beatsHelpHoverTimer);
+  beatsHelpHoverTimer = 0;
+  scheduleBeatsHelpClose();
+});
+beatsHelpPopover.addEventListener('pointerenter', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  clearTimeout(beatsHelpCloseTimer);
+  beatsHelpCloseTimer = 0;
+});
+beatsHelpPopover.addEventListener('pointerleave', (e) => {
+  if (e.pointerType !== 'mouse') return;
+  scheduleBeatsHelpClose();
+});
+beatsHelpBtn.addEventListener('click', () => {
+  if (beatsHelpOpen && beatsHelpPinned) closeBeatsHelp();
+  else openBeatsHelp(true);
+});
+beatsHelpCloseBtn.addEventListener('click', closeBeatsHelp);
+beatsHelpBackdrop.addEventListener('click', closeBeatsHelp);
+copyBeatsPromptBtn.addEventListener('click', copyBeatsPrompt);
+document.addEventListener(
+  'pointerdown',
+  (e) => {
+    if (!beatsHelpOpen) return;
+    if (e.target === beatsHelpBackdrop) return;
+    if (beatsHelpPopover.contains(e.target) || beatsHelpBtn.contains(e.target)) return;
+    closeBeatsHelp();
+  },
+  true,
+);
+mediaCardEl.addEventListener(
+  'scroll',
+  () => {
+    if (beatsHelpOpen) positionBeatsHelp();
+  },
+  { passive: true },
+);
+window.addEventListener('resize', () => {
+  if (beatsHelpOpen) positionBeatsHelp();
+});
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !mediaModalEl.classList.contains('hidden')) closeMediaModal();
+  if (e.key !== 'Escape') return;
+  if (!mediaModalEl.classList.contains('hidden')) {
+    if (beatsHelpOpen) {
+      closeBeatsHelp();
+      beatsHelpBtn.focus();
+      return;
+    }
+    closeMediaModal();
+    return;
+  }
+  if (!recordAskEl.classList.contains('hidden')) closeRecordAsk();
 });
 
 addPhotosBtn.addEventListener('click', () => {
@@ -1452,6 +1728,22 @@ uploadBgmBtn.addEventListener('click', () => {
 
 uploadBeatsBtn.addEventListener('click', () => {
   if (!musicBusy) beatsInput.click();
+});
+
+bgmVolumeSlider.addEventListener('input', () => {
+  readBgmVolumeFromSlider();
+  clearTimeout(bgmVolumeSaveTimer);
+  bgmVolumeSaveTimer = setTimeout(() => {
+    bgmVolumeSaveTimer = 0;
+    persistBgmVolume();
+  }, 160);
+});
+
+bgmVolumeSlider.addEventListener('change', () => {
+  readBgmVolumeFromSlider();
+  clearTimeout(bgmVolumeSaveTimer);
+  bgmVolumeSaveTimer = 0;
+  persistBgmVolume();
 });
 
 resetMusicBtn.addEventListener('click', async () => {
@@ -1541,27 +1833,38 @@ beatsInput.addEventListener('change', async () => {
   }
 });
 
-async function beginShow() {
+function checkShowReady(returnToIntro = false) {
   if (!mediaReady || photoBusy || musicBusy) {
     showToast('本地照片或音乐还在处理中，请稍候', 3200);
-    return;
+    return false;
   }
   if (photoItems.length === 0) {
-    introEl.classList.remove('hidden');
+    if (returnToIntro) introEl.classList.remove('hidden');
     showToast('请先上传至少 1 张照片', 3600);
-    return;
+    return false;
   }
   if (pendingBgm || pendingBeats) {
-    introEl.classList.remove('hidden');
+    if (returnToIntro) introEl.classList.remove('hidden');
     openMediaModal();
     showToast('请先补传对应的 beats.json 或 BGM，或恢复内置音乐', 4600);
-    return;
+    return false;
   }
+  return true;
+}
+
+async function beginShow() {
+  if (!checkShowReady(true)) return;
   introEl.classList.add('hidden');
   recordAskEl.classList.add('hidden');
   await audio.unlock();
   await audioReady;
   startShow();
+}
+
+function closeRecordAsk() {
+  if (recordStarting || recordAskEl.classList.contains('hidden')) return;
+  recordAskEl.classList.add('hidden');
+  if (typeof startBtn.focus === 'function') startBtn.focus();
 }
 
 startBtn.addEventListener('click', () => {
@@ -1577,6 +1880,11 @@ startBtn.addEventListener('click', () => {
   }
   if (CanvasRecorder.supported()) recordAskEl.classList.remove('hidden');
   else beginShow();
+});
+
+recordCloseBtn.addEventListener('click', closeRecordAsk);
+recordAskEl.addEventListener('click', (e) => {
+  if (e.target === recordAskEl) closeRecordAsk();
 });
 
 recordNoBtn.addEventListener('click', () => {
@@ -1595,49 +1903,58 @@ qualityBtns.forEach((btn) => {
 });
 
 recordYesBtn.addEventListener('click', async () => {
+  if (recordStarting) return;
+  recordStarting = true;
+  recordCloseBtn.disabled = true;
   recordYesBtn.disabled = true;
   recordNoBtn.disabled = true;
-  // 按打开时的屏幕方向选择横屏或竖屏录制档位
-  const portraitRec = layoutKey === 'portrait';
-  const profKey = portraitRec ? (recordQuality === 'qhd' ? 'portraitQhd' : 'portraitHd') : recordQuality;
-  const prof = RECORD_PROFILES[profKey] || RECORD_PROFILES[portraitRec ? 'portraitHd' : 'hd'];
-
-  // 全屏必须在点击手势内同步发起（隐藏鼠标天然成立：画布流本来就不含鼠标）；
-  // 先锁住录制舞台，全屏切换引发的 resize 不会改动舞台像素尺寸
-  recording = true;
-  let fsReq = null;
+  let ok = false;
   try {
-    fsReq = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
-  } catch {
-    fsReq = null;
-  }
-  applyRecordingStage(prof);
-  if (fsReq) {
+    // 按打开时的屏幕方向选择横屏或竖屏录制档位
+    const portraitRec = layoutKey === 'portrait';
+    const profKey = portraitRec ? (recordQuality === 'qhd' ? 'portraitQhd' : 'portraitHd') : recordQuality;
+    const prof = RECORD_PROFILES[profKey] || RECORD_PROFILES[portraitRec ? 'portraitHd' : 'hd'];
+
+    // 全屏必须在点击手势内同步发起（隐藏鼠标天然成立：画布流本来就不含鼠标）；
+    // 先锁住录制舞台，全屏切换引发的 resize 不会改动舞台像素尺寸
+    recording = true;
+    let fsReq = null;
     try {
-      await fsReq;
+      fsReq = document.documentElement.requestFullscreen ? document.documentElement.requestFullscreen() : null;
     } catch {
-      /* 全屏不可用（如无头/被拒绝）时按当前舞台尺寸继续录制 */
+      fsReq = null;
     }
-  }
-  await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    applyRecordingStage(prof);
+    if (fsReq) {
+      try {
+        await fsReq;
+      } catch {
+        /* 全屏不可用（如无头/被拒绝）时按当前舞台尺寸继续录制 */
+      }
+    }
+    await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
 
-  document.documentElement.classList.add('recording');
-  const box = layoutStageBox();
-  recordCss = { w: box.w || prof.width, h: box.h || prof.height };
-  if (!compositor || compositor.width !== prof.width || compositor.height !== prof.height) {
-    compositor = new StageCompositor(prof.width, prof.height);
+    document.documentElement.classList.add('recording');
+    const box = layoutStageBox();
+    recordCss = { w: box.w || prof.width, h: box.h || prof.height };
+    if (!compositor || compositor.width !== prof.width || compositor.height !== prof.height) {
+      compositor = new StageCompositor(prof.width, prof.height);
+    }
+    audioMix = audio.createRecordingStream();
+    ok = recorder.start(compositor.canvas, audioMix, prof);
+    if (!ok) restoreStage();
+  } finally {
+    recordStarting = false;
+    recordCloseBtn.disabled = false;
+    recordYesBtn.disabled = false;
+    recordNoBtn.disabled = false;
   }
-  audioMix = audio.createRecordingStream();
-  const ok = recorder.start(compositor.canvas, audioMix, prof);
-
-  if (!ok) restoreStage();
-  recordYesBtn.disabled = false;
-  recordNoBtn.disabled = false;
   beginShow();
   if (!ok) showToast('未能开启录屏，直接开始播放', 4200);
 });
 
 replayBtn.addEventListener('click', async () => {
+  if (!checkShowReady()) return;
   if (!recording) syncOrientation();
   await audioReady;
   startShow();

@@ -1,3 +1,5 @@
+import { MEDIA_LIMITS } from './config.js';
+
 // 背景音乐 + 升空/爆炸音效（WebAudio）。音频文件缺失时自动降级：BGM 静音，升空与爆炸用合成音代替
 export class AudioManager {
   constructor({ bgm = [], crowd = [], booms = [], launches = [], bgmVolume = 0.42, bgmFadeIn = 1.2 } = {}) {
@@ -7,8 +9,11 @@ export class AudioManager {
     this.launchUrls = launches;
     this.ctx = null;
     this.master = null;
+    this.bgmBus = null;
     this.bgmBuffer = null;
     this.builtinBgmBuffer = null;
+    this.customBgmActive = false;
+    this.customBgmVolume = 1;
     this.crowdBuffer = null;
     this.boomBuffers = [];
     this.launchBuffers = [];
@@ -37,6 +42,18 @@ export class AudioManager {
     this.master = this.ctx.createGain();
     this.master.gain.value = 0.9;
     this.master.connect(this.ctx.destination);
+    if (typeof this.ctx.createDynamicsCompressor === 'function') {
+      const limiter = this.ctx.createDynamicsCompressor();
+      limiter.threshold.value = -3;
+      limiter.knee.value = 6;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.25;
+      limiter.connect(this.master);
+      this.bgmBus = limiter;
+    } else {
+      this.bgmBus = this.master;
+    }
     this.noiseBuffer = this.makeNoise();
 
     const load = async (url) => {
@@ -92,11 +109,44 @@ export class AudioManager {
   }
 
   setBgmBuffer(buffer) {
-    if (buffer) this.bgmBuffer = buffer;
+    if (!buffer) return;
+    this.bgmBuffer = buffer;
+    this.customBgmActive = true;
+    this.applyBgmGain();
   }
 
   useBuiltinBgm() {
     if (this.builtinBgmBuffer) this.bgmBuffer = this.builtinBgmBuffer;
+    this.customBgmActive = false;
+    this.applyBgmGain();
+  }
+
+  setCustomBgmVolume(value) {
+    const n = Number(value);
+    this.customBgmVolume = Number.isFinite(n) ? Math.min(MEDIA_LIMITS.maxBgmVolumeScale, Math.max(0, n)) : 1;
+    this.applyBgmGain();
+  }
+
+  effectiveBgmVolume() {
+    return Math.max(0, this.bgmVolume * (this.customBgmActive ? this.customBgmVolume : 1));
+  }
+
+  applyBgmGain() {
+    const g = this.bgmGain;
+    if (!this.ctx || !g) return;
+    const t = this.ctx.currentTime;
+    const target = this.effectiveBgmVolume();
+    const param = g.gain;
+    try {
+      if (typeof param.cancelAndHoldAtTime === 'function') param.cancelAndHoldAtTime(t);
+      else {
+        param.cancelScheduledValues(t);
+        param.setValueAtTime(param.value, t);
+      }
+      param.linearRampToValueAtTime(target, t + 0.1);
+    } catch {
+      param.value = target;
+    }
   }
 
   bgmDuration() {
@@ -141,9 +191,10 @@ export class AudioManager {
     src.loop = false;
     const g = this.ctx.createGain();
     const t = this.ctx.currentTime;
+    const target = this.effectiveBgmVolume();
     g.gain.setValueAtTime(0.0001, t);
-    g.gain.linearRampToValueAtTime(this.bgmVolume, t + this.bgmFadeIn);
-    src.connect(g).connect(this.master);
+    g.gain.linearRampToValueAtTime(target, t + this.bgmFadeIn);
+    src.connect(g).connect(this.bgmBus || this.master);
     src.onended = () => {
       if (this.bgmSource === src) {
         this.bgmSource = null;

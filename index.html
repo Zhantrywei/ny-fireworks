@@ -25,7 +25,10 @@
           <img id="photoImg1" alt="" draggable="false" />
         </div>
 
-        <button id="replayBtn" class="btn replay" type="button" hidden>再看一次</button>
+        <div id="replayActions" class="replay-actions" hidden>
+          <button id="replayBtn" class="btn replay" type="button" hidden>再看一次</button>
+          <button id="replayMediaBtn" class="btn ghost replay-settings" type="button" hidden>照片与音乐设置</button>
+        </div>
       </div>
 
       <div id="intro" class="overlay">
@@ -76,26 +79,106 @@
               <h3 class="media-section-title">背景音乐与节拍</h3>
               <div class="media-actions">
                 <button id="uploadBgmBtn" class="btn ghost small" type="button">上传 BGM</button>
-                <button id="uploadBeatsBtn" class="btn ghost small" type="button">上传 beats.json</button>
+                <span class="beats-help-wrap">
+                  <button id="uploadBeatsBtn" class="btn ghost small" type="button">上传 beats.json</button>
+                  <button
+                    id="beatsHelpBtn"
+                    class="beats-help-btn"
+                    type="button"
+                    aria-label="查看 beats.json 格式与 AI 提示词"
+                    aria-expanded="false"
+                    aria-controls="beatsHelpPopover"
+                    title="查看 beats.json 格式与 AI 提示词"
+                  >
+                    i
+                  </button>
+                </span>
                 <button id="resetMusicBtn" class="btn ghost small" type="button" disabled>恢复内置</button>
               </div>
             </div>
             <input id="bgmInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus" hidden />
             <input id="beatsInput" type="file" accept=".json,application/json" hidden />
             <p id="musicStatus" class="media-status">当前使用：内置音乐</p>
+            <div id="bgmVolumeRow" class="bgm-volume-row" hidden>
+              <label class="bgm-volume-label" for="bgmVolumeSlider">自定义 BGM 音量</label>
+              <input
+                id="bgmVolumeSlider"
+                class="bgm-volume-slider"
+                type="range"
+                min="0"
+                max="300"
+                step="1"
+                value="100"
+                disabled
+              />
+              <output id="bgmVolumeValue" class="bgm-volume-value" for="bgmVolumeSlider">100%</output>
+            </div>
             <p id="musicPending" class="media-warning" hidden></p>
             <p class="media-note">
               自定义 BGM 需要同时上传对应的 beats.json（拍点按秒从 BGM 开头计时）；只上传其中一个时会提示补传另一个。
               保留内置开场倒计时与新年文字，自定义节拍接管后续烟花节奏和终章排期；两者都只保存在本机浏览器。
+              音量仅作用于自定义 BGM（不影响人群声和烟花音效），100% 为现有混音基准、最高 300%；设置保存在本机浏览器，录屏导出的视频音轨同步生效。
             </p>
           </section>
         </div>
+
+        <div id="beatsHelpBackdrop" class="beats-help-backdrop" hidden></div>
+        <div
+          id="beatsHelpPopover"
+          class="beats-help-pop"
+          role="dialog"
+          aria-modal="false"
+          aria-labelledby="beatsHelpTitle"
+          hidden
+        >
+          <div class="beats-help-head">
+            <div>
+              <p class="beats-help-kicker">节拍文件说明</p>
+              <h3 id="beatsHelpTitle" class="beats-help-title">beats.json 格式与 AI 提示词</h3>
+            </div>
+            <button id="beatsHelpCloseBtn" class="beats-help-close" type="button" aria-label="关闭说明">&times;</button>
+          </div>
+          <div class="beats-help-body">
+            <section class="beats-help-section">
+              <h4 class="beats-help-subtitle">基本格式</h4>
+              <pre class="beats-help-code"><code>{
+  "bpm": 120,
+  "duration_sec": 60.0,
+  "beats_sec": [0.5, 1.0, 1.5, 2.0],
+  "strong_beats_sec": [0.5, 2.5]
+}</code></pre>
+              <ul class="beats-help-rules">
+                <li><code>beats_sec</code> 必填：拍点时间数组，单位秒，从 BGM 开头 0 秒计时，升序，最多 2000 个。</li>
+                <li><code>strong_beats_sec</code> 可选：强拍时间，需为 <code>beats_sec</code> 中的点；不填默认每 4 拍取 1 个强拍。</li>
+                <li><code>bpm</code> 可选：不填自动按拍点间隔估算；<code>duration_sec</code> 可选：音频总时长。</li>
+                <li>拍点要与上传的 BGM 对应；超出 BGM 时长的拍点会被忽略，全部超出会报错；BGM 需至少 55 秒。</li>
+              </ul>
+            </section>
+            <section class="beats-help-section">
+              <h4 class="beats-help-subtitle">用 AI 提取节拍</h4>
+              <p class="beats-help-desc">
+                把 BGM 音频发给豆包等 AI 工具，同时粘贴下面提示词；拿到返回的 JSON 后保存为 <code>beats.json</code>，再与对应 BGM 一起上传。
+              </p>
+              <pre id="beatsPromptText" class="beats-prompt"></pre>
+              <div class="beats-help-copyrow">
+                <button id="copyBeatsPromptBtn" class="btn ghost small" type="button">复制提示词</button>
+                <span id="copyBeatsPromptStatus" class="beats-copy-status" aria-live="polite"></span>
+              </div>
+            </section>
+            <p class="beats-help-foot">
+              提示词要求 AI 只输出 JSON 本身；如果返回内容带解释或代码块，请只保留 <code>{ ... }</code> 部分。
+            </p>
+          </div>
+        </div>
       </div>
 
-      <div id="recordAsk" class="overlay record-ask hidden">
+      <div id="recordAsk" class="overlay record-ask hidden" role="dialog" aria-modal="true" aria-labelledby="recordAskTitle">
         <div class="record-card">
+          <button id="recordCloseBtn" class="record-close" type="button" aria-label="关闭，返回开始页" title="关闭">
+            &times;
+          </button>
           <p class="record-kicker">录屏</p>
-          <h2 class="record-title">要把这场烟花录下来吗？</h2>
+          <h2 id="recordAskTitle" class="record-title">要把这场烟花录下来吗？</h2>
           <p class="record-desc">
             点击后自动进入全屏并开始录制（含声音）<br />
             录到「再看一次」出现时会自动停止并保存视频文件

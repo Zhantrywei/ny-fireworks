@@ -8,6 +8,7 @@ const MUSIC_STORE = 'music';
 const META_STORE = 'meta';
 const MUSIC_KEY = 'custom';
 const PHOTO_ORDER_KEY = 'photoOrder';
+const BGM_VOLUME_KEY = 'bgmVolume';
 let dbPromise = null;
 let lastCreatedAt = 0;
 
@@ -104,6 +105,19 @@ export function savePhotoOrder(ids) {
 
 export function clearPhotoOrder() {
   return runRequest(META_STORE, 'readwrite', (store) => store.delete(PHOTO_ORDER_KEY));
+}
+
+export async function loadBgmVolume() {
+  const record = await runRequest(META_STORE, 'readonly', (store) => store.get(BGM_VOLUME_KEY));
+  const value = record && typeof record.value === 'number' ? record.value : NaN;
+  if (!Number.isFinite(value)) return 1;
+  return Math.min(MEDIA_LIMITS.maxBgmVolumeScale, Math.max(0, value));
+}
+
+export function saveBgmVolume(value) {
+  const n = Number(value);
+  const clamped = Number.isFinite(n) ? Math.min(MEDIA_LIMITS.maxBgmVolumeScale, Math.max(0, n)) : 1;
+  return runRequest(META_STORE, 'readwrite', (store) => store.put({ key: BGM_VOLUME_KEY, value: clamped }));
 }
 
 // ---------- 自定义音乐存取 ----------
