@@ -927,6 +927,19 @@ body.photo-dragging .media-card * {
   color: rgba(236, 240, 255, 0.78);
 }
 
+.record-warn {
+  max-width: 500px;
+  margin: -10px 0 18px;
+  padding: 9px 14px;
+  font-size: 13px;
+  line-height: 1.6;
+  letter-spacing: 0.04em;
+  color: #ffd98a;
+  background: rgba(255, 170, 90, 0.12);
+  border: 1px solid rgba(255, 190, 120, 0.32);
+  border-radius: 10px;
+}
+
 .record-orientation {
   display: flex;
   gap: 10px;
@@ -1343,6 +1356,13 @@ body.photo-dragging .media-card * {
     display: none;
   }
 
+  .record-warn {
+    margin: -4px 0 14px;
+    padding: 7px 10px;
+    font-size: 12px;
+    line-height: 1.55;
+  }
+
   .record-orientation {
     flex-wrap: wrap;
     gap: 8px;
@@ -1614,6 +1634,13 @@ body.photo-dragging .media-card * {
     margin: 6px 0 10px;
     font-size: 12px;
     line-height: 1.55;
+  }
+
+  .record-warn {
+    margin: -2px 0 8px;
+    padding: 5px 10px;
+    font-size: 11px;
+    line-height: 1.4;
   }
 
   .record-orientation {

@@ -188,6 +188,25 @@ export class AudioManager {
     }
   }
 
+  // 页面隐藏时暂停音频时钟（BGM/人声/音效一起冻结），回到前台再恢复，避免演出时间轴在后台空跑
+  async suspendForBackground() {
+    if (!this.ctx || this.ctx.state !== 'running') return;
+    try {
+      await this.ctx.suspend();
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async resumeFromBackground() {
+    if (!this.ctx || this.ctx.state === 'running' || this.ctx.state === 'closed') return;
+    try {
+      await this.ctx.resume();
+    } catch {
+      /* ignore */
+    }
+  }
+
   // 画布流录制的音轨：把总输出（BGM + 人声 + 升空/爆炸音效）接到 MediaStreamDestination，结束后 release 断开
   createRecordingStream() {
     if (!this.ctx || !this.master) return null;

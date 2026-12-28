@@ -67,7 +67,33 @@ function assetsPlugin() {
   };
 }
 
+const UMAMI_DEV = {
+  src: 'http://localhost:3000/script.js',
+  websiteId: '00000000-0000-0000-0000-000000000000',
+};
+const UMAMI_BUILD = {
+  src: '/script.js',
+  websiteId: '87b34b5e-84a2-45e7-9ef0-2f27696c5f4a',
+};
+
+function umamiPlugin() {
+  let isBuild = false;
+  return {
+    name: 'ny-fireworks-umami',
+    configResolved(config) {
+      isBuild = config.command === 'build';
+    },
+    transformIndexHtml(html) {
+      const { src, websiteId } = isBuild ? UMAMI_BUILD : UMAMI_DEV;
+      return html.replace(
+        '<!-- umami-analytics -->',
+        `<script defer src="${src}" data-website-id="${websiteId}"></script>`,
+      );
+    },
+  };
+}
+
 export default defineConfig({
-  plugins: [assetsPlugin()],
+  plugins: [assetsPlugin(), umamiPlugin()],
   server: { port: 5173, host: '0.0.0.0' },
 });

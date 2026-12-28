@@ -110,7 +110,24 @@ let recordHint = null; // 旋转横屏引导播放状态
 let recordCss = { w: 1920, h: 1080 };
 let compositor = null;
 let audioMix = null;
+let activeRecordMeta = null;
 let stageBox = { w: window.innerWidth, h: window.innerHeight };
+const RECORD_ABORTED = Symbol('record-aborted');
+let recordSetupInterrupted = false;
+let recordInterruptToastPending = false;
+let audioPausedByHide = false;
+let visibilityAudioTask = Promise.resolve();
+
+function trackEvent(name, data) {
+  const umami = window.umami;
+  if (!umami || typeof umami.track !== 'function') return;
+  try {
+    if (data) umami.track(name, data);
+    else umami.track(name);
+  } catch {
+    /* ignore */
+  }
+}
 
 // 固定比例舞台（横屏 16:9 / 竖屏 9:16）在视口内等比缩放居中；同时刷新照片卡片 CSS 用的尺寸变量
 function layoutStageBox() {
@@ -1031,10 +1048,51 @@ async function initMedia() {
 }
 
 const recorder = new CanvasRecorder({
-  onSaved: (name) => showToast(`录屏已保存：${name}`, 5600),
-  onFail: (text) => showToast(text, 4800),
+  onSaved: (name) => {
+    const meta = activeRecordMeta;
+    activeRecordMeta = null;
+    if (meta) trackEvent('record_saved', { ...meta });
+    showToast(`录屏已保存：${name}`, 5600);
+  },
+  onFail: (text) => {
+    const meta = activeRecordMeta;
+    activeRecordMeta = null;
+    if (meta) trackEvent('record_failed', { ...meta, reason: 'no_data' });
+    showToast(text, 4800);
+  },
   onEnd: () => restoreStage(),
 });
+
+// 录屏期间页面进入后台：立即取消本次录屏、清空演出状态并回到重播界面
+function abortRecordingForBackground() {
+  if (!recorder.active) return;
+  const meta = activeRecordMeta;
+  activeRecordMeta = null;
+  if (meta) trackEvent('record_failed', { ...meta, reason: 'interrupted' });
+  showRunning = false;
+  showAnchored = false;
+  events = [];
+  eventIdx = 0;
+  beatPlan = [];
+  beatNext = 0;
+  sheepList = [];
+  recordFade = null;
+  audio.stopBgm();
+  audio.stopCrowd();
+  rockets.clear();
+  fireworks.clearShapes();
+  fireworks.clearSmoke();
+  resetPhotoCards();
+  recordAskEl.classList.add('hidden');
+  recorder.cancel();
+  replayActionsEl.hidden = false;
+  replayBtn.hidden = false;
+  replayMediaBtn.hidden = false;
+  fireworks.maxAmbient = layout.postAmbientMax;
+  fireworks.setAmbientEnabled(true);
+  fireworks.setAmbientInterval(1.2, 2.6);
+  recordInterruptToastPending = true;
+}
 
 function shuffle(arr) {
   const a = arr.slice();
@@ -1986,11 +2044,14 @@ function checkShowReady(returnToIntro = false) {
 
 async function beginShow() {
   if (!checkShowReady(true)) return;
+  const wasRecording = recording;
+  await audio.unlock();
+  await audioReady;
+  if (document.visibilityState === 'hidden') return;
+  if (wasRecording && !recording) return;
   introEl.classList.add('hidden');
   recordAskEl.classList.add('hidden');
   if (!recording) syncOrientation();
-  await audio.unlock();
-  await audioReady;
   startShow();
 }
 
@@ -2001,6 +2062,7 @@ function openRecordAsk(returnFocus = startBtn) {
   updateOrientationUI();
   updateQualityLabels();
   recordAskEl.classList.remove('hidden');
+  trackEvent('record_ask_open', { entry: returnFocus === replayBtn ? 'replay' : 'start' });
   return true;
 }
 
@@ -2060,12 +2122,18 @@ qualityBtns.forEach((btn) => {
 recordYesBtn.addEventListener('click', async () => {
   if (recordStarting) return;
   recordStarting = true;
+  recordSetupInterrupted = false;
   recordCloseBtn.disabled = true;
   recordYesBtn.disabled = true;
   recordNoBtn.disabled = true;
   let ok = false;
   let hintActive = false;
+  let aborted = false;
   try {
+    const checkpoint = () => {
+      if (recordSetupInterrupted || document.visibilityState === 'hidden') throw RECORD_ABORTED;
+    };
+    checkpoint();
     // 按弹窗中选择的视频方向切换演出布局与录制档位（PC 也可直接录竖屏 / 旋转横屏）
     const mode = recordOrientation === 'rotated' ? 'rotated' : recordOrientation === 'portrait' ? 'portrait' : 'landscape';
     const targetOrientation = mode === 'portrait' ? 'portrait' : 'landscape';
@@ -2104,7 +2172,9 @@ recordYesBtn.addEventListener('click', async () => {
         /* 全屏不可用（如无头/被拒绝）时按当前舞台尺寸继续录制 */
       }
     }
+    checkpoint();
     await new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(resolve)));
+    checkpoint();
 
     document.documentElement.classList.add('recording');
     const box = layoutStageBox();
@@ -2125,6 +2195,7 @@ recordYesBtn.addEventListener('click', async () => {
       } catch {
         hintOk = false;
       }
+      checkpoint();
       if (hintOk) hintDuration = rotateHintDuration();
       else showToast('旋转引导视频加载失败，已跳过引导', 4200);
     }
@@ -2140,6 +2211,7 @@ recordYesBtn.addEventListener('click', async () => {
       } catch {
         /* ignore */
       }
+      checkpoint();
       // 预绘第一帧引导画面，避免录制开头出现上一帧残留
       if (compositor) {
         try {
@@ -2150,46 +2222,62 @@ recordYesBtn.addEventListener('click', async () => {
       }
     }
 
+    checkpoint();
     audioMix = audio.createRecordingStream();
     ok = recorder.start(compositor.canvas, audioMix, prof);
+    const recordMeta = { orientation: mode, quality: recordQuality };
+    if (mode === 'rotated') recordMeta.hint_ok = hintDuration > 0;
     if (!ok) {
+      trackEvent('record_failed', { ...recordMeta, reason: 'start_failed' });
       restoreStage();
-    } else if (mode === 'rotated' && hintDuration > 0) {
-      hintActive = true;
-      introEl.classList.add('hidden');
-      recordAskEl.classList.add('hidden');
-      recordHint = {
-        duration: hintDuration,
-        crossfade: Math.min(ROTATE_HINT.crossfade, hintDuration),
-        showStarted: false,
-        playFailed: false,
-        lastCt: 0,
-        lastMoveAt: 0,
-      };
-      if (rotateHintVideoEl) {
-        try {
-          compositor.drawHint(rotateHintVideoEl, 1);
-        } catch {
-          /* ignore */
-        }
-        setRotateHintPreview(1);
-        try {
-          const p = rotateHintVideoEl.play();
-          if (p && typeof p.catch === 'function') {
-            p.catch(() => {
-              if (recordHint) recordHint.playFailed = true;
-            });
+    } else {
+      activeRecordMeta = recordMeta;
+      trackEvent('record_start', { ...recordMeta });
+      if (mode === 'rotated' && hintDuration > 0) {
+        hintActive = true;
+        introEl.classList.add('hidden');
+        recordAskEl.classList.add('hidden');
+        recordHint = {
+          duration: hintDuration,
+          crossfade: Math.min(ROTATE_HINT.crossfade, hintDuration),
+          showStarted: false,
+          playFailed: false,
+          lastCt: 0,
+          lastMoveAt: 0,
+        };
+        if (rotateHintVideoEl) {
+          try {
+            compositor.drawHint(rotateHintVideoEl, 1);
+          } catch {
+            /* ignore */
           }
-        } catch {
-          recordHint.playFailed = true;
+          setRotateHintPreview(1);
+          try {
+            const p = rotateHintVideoEl.play();
+            if (p && typeof p.catch === 'function') {
+              p.catch(() => {
+                if (recordHint) recordHint.playFailed = true;
+              });
+            }
+          } catch {
+            recordHint.playFailed = true;
+          }
         }
       }
     }
+  } catch (err) {
+    if (err !== RECORD_ABORTED) throw err;
+    aborted = true;
+    restoreStage();
   } finally {
     recordStarting = false;
     recordCloseBtn.disabled = false;
     recordYesBtn.disabled = false;
     recordNoBtn.disabled = false;
+  }
+  if (aborted) {
+    recordSetupInterrupted = false;
+    return;
   }
   if (hintActive) return;
   beginShow();
@@ -2201,8 +2289,50 @@ replayBtn.addEventListener('click', async () => {
   if (openRecordAsk(replayBtn)) return;
   if (!recording) syncOrientation();
   await audioReady;
+  if (document.visibilityState === 'hidden') return;
   startShow();
 });
+
+function queueAudioVisibilityPause(paused) {
+  visibilityAudioTask = visibilityAudioTask.then(async () => {
+    if (paused) await audio.suspendForBackground();
+    else await audio.resumeFromBackground();
+  });
+}
+
+// 页面隐藏：普通演出冻结音频时钟，回来接着播；录屏或录制准备期间则取消本次录屏，避免录到后台冻结画面
+function handleVisibilityChange() {
+  if (document.visibilityState === 'hidden') {
+    if (recordStarting) {
+      recordSetupInterrupted = true;
+      recordInterruptToastPending = true;
+      if (recording) {
+        audio.stopBgm();
+        audio.stopCrowd();
+        restoreStage();
+      }
+      return;
+    }
+    if (recording) {
+      abortRecordingForBackground();
+      return;
+    }
+    if (showRunning) {
+      audioPausedByHide = true;
+      queueAudioVisibilityPause(true);
+    }
+    return;
+  }
+  if (audioPausedByHide) {
+    audioPausedByHide = false;
+    queueAudioVisibilityPause(false);
+  }
+  if (recordInterruptToastPending) {
+    recordInterruptToastPending = false;
+    showToast('页面进入后台，本次录屏已取消，请重新开始', 5200);
+  }
+}
+document.addEventListener('visibilitychange', handleVisibilityChange);
 
 updateMusicUI();
 updateStartState();

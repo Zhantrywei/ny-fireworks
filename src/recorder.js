@@ -100,6 +100,32 @@ export class CanvasRecorder {
     }
   }
 
+  // 取消录制并丢弃已录数据；返回是否确实取消了进行中的录制
+  cancel() {
+    if (!this.active) return false;
+    this.active = false;
+    this.finished = true;
+    const mr = this.mediaRecorder;
+    this.mediaRecorder = null;
+    if (mr) {
+      mr.ondataavailable = null;
+      mr.onstop = null;
+      mr.onerror = null;
+      if (mr.state !== 'inactive') {
+        try {
+          mr.stop();
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    if (this.stream) for (const t of this.stream.getTracks()) t.stop();
+    this.stream = null;
+    this.chunks = [];
+    if (this.onEnd) this.onEnd();
+    return true;
+  }
+
   finish() {
     if (this.finished) return;
     this.finished = true;
