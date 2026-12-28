@@ -2,10 +2,12 @@ import { MEDIA_LIMITS } from './config.js';
 
 // 用户上传的照片、BGM、beats.json 全部存在浏览器本地 IndexedDB（不上传服务器）
 const DB_NAME = 'ny-fireworks';
-const DB_VERSION = 1;
+const DB_VERSION = 2;
 const PHOTO_STORE = 'photos';
 const MUSIC_STORE = 'music';
+const META_STORE = 'meta';
 const MUSIC_KEY = 'custom';
+const PHOTO_ORDER_KEY = 'photoOrder';
 let dbPromise = null;
 let lastCreatedAt = 0;
 
@@ -27,6 +29,7 @@ function openDb() {
       const db = req.result;
       if (!db.objectStoreNames.contains(PHOTO_STORE)) db.createObjectStore(PHOTO_STORE, { keyPath: 'id' });
       if (!db.objectStoreNames.contains(MUSIC_STORE)) db.createObjectStore(MUSIC_STORE, { keyPath: 'key' });
+      if (!db.objectStoreNames.contains(META_STORE)) db.createObjectStore(META_STORE, { keyPath: 'key' });
     };
     req.onsuccess = () => {
       const db = req.result;
@@ -86,6 +89,21 @@ export function deletePhoto(id) {
 
 export function clearPhotos() {
   return runRequest(PHOTO_STORE, 'readwrite', (store) => store.clear());
+}
+
+export async function loadPhotoOrder() {
+  const record = await runRequest(META_STORE, 'readonly', (store) => store.get(PHOTO_ORDER_KEY));
+  if (!record || !Array.isArray(record.ids)) return null;
+  return record.ids.filter((id) => typeof id === 'string');
+}
+
+export function savePhotoOrder(ids) {
+  const list = Array.isArray(ids) ? ids.filter((id) => typeof id === 'string') : [];
+  return runRequest(META_STORE, 'readwrite', (store) => store.put({ key: PHOTO_ORDER_KEY, ids: list }));
+}
+
+export function clearPhotoOrder() {
+  return runRequest(META_STORE, 'readwrite', (store) => store.delete(PHOTO_ORDER_KEY));
 }
 
 // ---------- 自定义音乐存取 ----------

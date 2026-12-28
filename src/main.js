@@ -31,6 +31,9 @@ import {
   savePhoto,
   deletePhoto,
   clearPhotos,
+  loadPhotoOrder,
+  savePhotoOrder,
+  clearPhotoOrder,
   processPhotoFile,
   loadCustomMusic,
   saveCustomMusic,
@@ -322,10 +325,12 @@ const bgmInput = document.getElementById('bgmInput');
 const beatsInput = document.getElementById('beatsInput');
 const musicStatusEl = document.getElementById('musicStatus');
 const musicPendingEl = document.getElementById('musicPending');
+const mediaCardEl = mediaModalEl.querySelector('.media-card');
 
 // 用户上传的照片与音乐（本地 IndexedDB，不经过服务器）
 const photoItems = [];
 let photoBusy = false;
+let photoDrag = null;
 let musicBusy = false;
 let mediaReady = false;
 let mediaInit = null;
@@ -334,6 +339,9 @@ let pendingBgm = null; // { name, size, blob, duration, buffer }
 let pendingBeats = null; // { name, text, preview }
 let activeBeats = builtinBeats;
 let photoWarningTimer = 0;
+const PHOTO_DRAG_THRESHOLD = 5;
+const PHOTO_DRAG_EDGE = 46;
+const PHOTO_DRAG_MAX_SPEED = 16;
 
 // 照片卡片位置/倾斜由当前横竖屏布局写入（setCardPlacement），合成画布用同一组 left/top/tilt 复刻 DOM 卡片
 const photoCards = [
@@ -514,25 +522,209 @@ function disposePhotoItem(item) {
 
 function renderPhotoGrid() {
   photoGridEl.textContent = '';
-  for (const item of photoItems) {
+  photoItems.forEach((item, index) => {
     const cell = document.createElement('div');
     cell.className = 'photo-item';
+    cell.dataset.id = item.id;
     cell.title = item.name;
     const img = document.createElement('img');
     img.src = item.thumbUrl;
     img.alt = item.name || '已上传照片';
     img.draggable = false;
+    const order = document.createElement('span');
+    order.className = 'photo-order';
+    order.setAttribute('aria-hidden', 'true');
+    order.textContent = String(index + 1);
+    const dragHandle = document.createElement('button');
+    dragHandle.type = 'button';
+    dragHandle.className = 'photo-drag';
+    dragHandle.title = '拖动调整出场顺序';
+    dragHandle.setAttribute('aria-label', `拖动调整照片顺序，当前第 ${index + 1} 张${item.name ? `：${item.name}` : ''}`);
     const del = document.createElement('button');
     del.type = 'button';
     del.className = 'photo-del';
     del.dataset.id = item.id;
     del.setAttribute('aria-label', `删除照片 ${item.name || ''}`.trim());
     del.textContent = '×';
-    cell.append(img, del);
+    cell.append(img, order, dragHandle, del);
     photoGridEl.appendChild(cell);
-  }
+  });
   photoEmptyEl.hidden = photoItems.length > 0;
   updateStartState();
+}
+
+function photoOrderIds() {
+  return photoItems.map((item) => item.id);
+}
+
+function applyPhotoOrder(records, ids) {
+  if (!Array.isArray(ids) || !ids.length) return records;
+  const rank = new Map();
+  ids.forEach((id, index) => {
+    if (typeof id === 'string' && !rank.has(id)) rank.set(id, index);
+  });
+  if (!rank.size) return records;
+  const ordered = [];
+  const rest = [];
+  for (const record of records) (rank.has(record.id) ? ordered : rest).push(record);
+  ordered.sort((a, b) => rank.get(a.id) - rank.get(b.id));
+  return ordered.concat(rest);
+}
+
+function reorderPhotoItems(ids) {
+  const byId = new Map(photoItems.map((item) => [item.id, item]));
+  const next = [];
+  for (const id of ids) {
+    const item = byId.get(id);
+    if (item) {
+      next.push(item);
+      byId.delete(id);
+    }
+  }
+  for (const item of photoItems) if (byId.has(item.id)) next.push(item);
+  photoItems.length = 0;
+  photoItems.push(...next);
+}
+
+function persistCurrentPhotoOrder() {
+  const ids = photoOrderIds();
+  return ids.length ? savePhotoOrder(ids) : clearPhotoOrder();
+}
+
+function updatePhotoDragPosition(drag) {
+  const siblings = Array.from(photoGridEl.children).filter((el) => el !== drag.el);
+  let beforeEl = null;
+  for (const cell of siblings) {
+    const r = cell.getBoundingClientRect();
+    const cx = r.left + r.width / 2;
+    const cy = r.top + r.height / 2;
+    const inRow = drag.lastY >= r.top && drag.lastY <= r.bottom;
+    if (inRow ? drag.lastX < cx : drag.lastY < cy) {
+      beforeEl = cell;
+      break;
+    }
+  }
+  if (drag.el.nextElementSibling !== beforeEl) photoGridEl.insertBefore(drag.el, beforeEl);
+}
+
+function photoDragFrame() {
+  const drag = photoDrag;
+  if (!drag || !drag.active) return;
+  const scroller = drag.scroller || mediaCardEl;
+  if (scroller) {
+    const r = scroller.getBoundingClientRect();
+    const edge = Math.min(PHOTO_DRAG_EDGE, Math.max(24, r.height * 0.16));
+    let velocity = 0;
+    if (drag.lastY < r.top + edge) velocity = -((r.top + edge - drag.lastY) / edge);
+    else if (drag.lastY > r.bottom - edge) velocity = (drag.lastY - (r.bottom - edge)) / edge;
+    if (velocity) {
+      const delta = Math.sign(velocity) * Math.max(2, Math.min(1, Math.abs(velocity)) * PHOTO_DRAG_MAX_SPEED);
+      const before = scroller.scrollTop;
+      scroller.scrollTop = before + delta;
+      if (scroller.scrollTop !== before) updatePhotoDragPosition(drag);
+    }
+  }
+  drag.raf = requestAnimationFrame(photoDragFrame);
+}
+
+function startPhotoDrag(drag) {
+  drag.active = true;
+  drag.prevIds = photoOrderIds();
+  drag.scroller = mediaCardEl;
+  drag.el.classList.add('dragging');
+  photoGridEl.classList.add('is-dragging');
+  document.body.classList.add('photo-dragging');
+  updatePhotoDragPosition(drag);
+  drag.raf = requestAnimationFrame(photoDragFrame);
+}
+
+async function commitPhotoReorder(prevIds, nextIds) {
+  reorderPhotoItems(nextIds);
+  photoBusy = true;
+  renderPhotoGrid();
+  try {
+    await savePhotoOrder(nextIds);
+  } catch (err) {
+    reorderPhotoItems(prevIds);
+    showToast(`保存照片顺序失败：${mediaErrorMessage(err)}`, 4800);
+  } finally {
+    photoBusy = false;
+    renderPhotoGrid();
+  }
+}
+
+function finishPhotoDrag(commit) {
+  const drag = photoDrag;
+  if (!drag) return;
+  photoDrag = null;
+  cancelAnimationFrame(drag.raf);
+  drag.el.classList.remove('dragging');
+  photoGridEl.classList.remove('is-dragging');
+  document.body.classList.remove('photo-dragging');
+  try {
+    if (drag.el.hasPointerCapture(drag.pointerId)) drag.el.releasePointerCapture(drag.pointerId);
+  } catch {
+    /* ignore */
+  }
+  if (!drag.active) return;
+  const nextIds = Array.from(photoGridEl.children, (el) => el.dataset.id).filter(Boolean);
+  const prevIds = drag.prevIds || photoOrderIds();
+  if (!commit || nextIds.length !== photoItems.length) {
+    renderPhotoGrid();
+    return;
+  }
+  if (nextIds.every((id, index) => id === prevIds[index])) return;
+  commitPhotoReorder(prevIds, nextIds);
+}
+
+function onPhotoGridPointerDown(e) {
+  if (e.isPrimary === false || e.button !== 0 || photoBusy || photoDrag) return;
+  const cell = e.target.closest('.photo-item');
+  if (!cell || cell.parentElement !== photoGridEl) return;
+  if (e.target.closest('.photo-del')) return;
+  const onHandle = !!e.target.closest('.photo-drag');
+  if (e.pointerType !== 'mouse' && !onHandle) return;
+  e.preventDefault();
+  photoDrag = {
+    pointerId: e.pointerId,
+    el: cell,
+    startX: e.clientX,
+    startY: e.clientY,
+    lastX: e.clientX,
+    lastY: e.clientY,
+    active: false,
+    prevIds: null,
+    scroller: mediaCardEl,
+    raf: 0,
+  };
+  try {
+    cell.setPointerCapture(e.pointerId);
+  } catch {
+    /* ignore */
+  }
+}
+
+function onPhotoPointerMove(e) {
+  const drag = photoDrag;
+  if (!drag || e.pointerId !== drag.pointerId) return;
+  drag.lastX = e.clientX;
+  drag.lastY = e.clientY;
+  if (!drag.active) {
+    if (Math.hypot(e.clientX - drag.startX, e.clientY - drag.startY) < PHOTO_DRAG_THRESHOLD) return;
+    startPhotoDrag(drag);
+  }
+  if (e.cancelable) e.preventDefault();
+  updatePhotoDragPosition(drag);
+}
+
+function onPhotoPointerUp(e) {
+  if (!photoDrag || e.pointerId !== photoDrag.pointerId) return;
+  finishPhotoDrag(true);
+}
+
+function onPhotoPointerCancel(e) {
+  if (!photoDrag || e.pointerId !== photoDrag.pointerId) return;
+  finishPhotoDrag(false);
 }
 
 async function activateCustomMusic(bgm, beatsEntry, beats) {
@@ -556,7 +748,13 @@ async function activateCustomMusic(bgm, beatsEntry, beats) {
 async function initMedia() {
   try {
     const photos = await loadPhotos();
-    for (const record of photos) photoItems.push(makePhotoItem(record));
+    let savedOrder = null;
+    try {
+      savedOrder = await loadPhotoOrder();
+    } catch (err) {
+      console.warn(err);
+    }
+    for (const record of applyPhotoOrder(photos, savedOrder)) photoItems.push(makePhotoItem(record));
   } catch (err) {
     console.warn(err);
     showToast(`读取本地照片失败：${mediaErrorMessage(err)}`, 5200);
@@ -1104,6 +1302,7 @@ function openMediaModal() {
 }
 
 function closeMediaModal() {
+  if (photoDrag) finishPhotoDrag(false);
   mediaModalEl.classList.add('hidden');
 }
 
@@ -1123,7 +1322,7 @@ function validateBeatsFile(file) {
 
 async function handlePhotoFiles(fileList) {
   const files = Array.from(fileList || []);
-  if (!files.length || photoBusy) return;
+  if (!files.length || photoBusy || photoDrag) return;
   const remaining = MEDIA_LIMITS.maxPhotos - photoItems.length;
   if (remaining <= 0) {
     const msg = `最多上传 ${MEDIA_LIMITS.maxPhotos} 张照片`;
@@ -1149,6 +1348,13 @@ async function handlePhotoFiles(fileList) {
       warnings.push(`${file.name || '图片'}：${mediaErrorMessage(err)}`);
     }
   }
+  if (added > 0) {
+    try {
+      await persistCurrentPhotoOrder();
+    } catch (err) {
+      console.warn(err);
+    }
+  }
   photoBusy = false;
   renderPhotoGrid();
   if (warnings.length) {
@@ -1160,7 +1366,7 @@ async function handlePhotoFiles(fileList) {
 }
 
 async function handleDeletePhoto(id) {
-  if (photoBusy) return;
+  if (photoBusy || photoDrag) return;
   const idx = photoItems.findIndex((p) => p.id === id);
   if (idx < 0) return;
   const item = photoItems[idx];
@@ -1170,6 +1376,11 @@ async function handleDeletePhoto(id) {
     await deletePhoto(id);
     photoItems.splice(idx, 1);
     disposePhotoItem(item);
+    try {
+      await persistCurrentPhotoOrder();
+    } catch (err) {
+      console.warn(err);
+    }
   } catch (err) {
     showToast(`删除照片失败：${mediaErrorMessage(err)}`, 4200);
   } finally {
@@ -1179,12 +1390,17 @@ async function handleDeletePhoto(id) {
 }
 
 async function handleClearPhotos() {
-  if (photoBusy || !photoItems.length) return;
+  if (photoBusy || photoDrag || !photoItems.length) return;
   if (!window.confirm('确定清空全部已上传照片吗？')) return;
   photoBusy = true;
   updateStartState();
   try {
     await clearPhotos();
+    try {
+      await clearPhotoOrder();
+    } catch (err) {
+      console.warn(err);
+    }
     for (const item of photoItems) disposePhotoItem(item);
     photoItems.length = 0;
     setPhotoWarning('');
@@ -1207,7 +1423,7 @@ window.addEventListener('keydown', (e) => {
 });
 
 addPhotosBtn.addEventListener('click', () => {
-  if (!photoBusy) photoInput.click();
+  if (!photoBusy && !photoDrag) photoInput.click();
 });
 
 clearPhotosBtn.addEventListener('click', handleClearPhotos);
@@ -1221,6 +1437,13 @@ photoInput.addEventListener('change', async () => {
 photoGridEl.addEventListener('click', (e) => {
   const btn = e.target.closest('.photo-del');
   if (btn && btn.dataset.id) handleDeletePhoto(btn.dataset.id);
+});
+photoGridEl.addEventListener('pointerdown', onPhotoGridPointerDown);
+window.addEventListener('pointermove', onPhotoPointerMove, { passive: false });
+window.addEventListener('pointerup', onPhotoPointerUp);
+window.addEventListener('pointercancel', onPhotoPointerCancel);
+window.addEventListener('blur', () => {
+  if (photoDrag) finishPhotoDrag(false);
 });
 
 uploadBgmBtn.addEventListener('click', () => {
