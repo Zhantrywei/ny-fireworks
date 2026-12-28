@@ -6,7 +6,6 @@ import { defineConfig } from 'vite';
 const root = path.dirname(fileURLToPath(import.meta.url));
 const publicDir = path.join(root, 'public');
 
-const PHOTO_EXT = new Set(['.jpg', '.jpeg', '.png', '.webp', '.gif', '.bmp', '.avif']);
 const AUDIO_EXT = new Set(['.mp3', '.wav', '.ogg', '.m4a', '.aac', '.flac']);
 
 function listFiles(dir, exts) {
@@ -21,18 +20,14 @@ function listFiles(dir, exts) {
   }
 }
 
-// 扫描 public/photos 与 public/audio，往里丢文件即可被自动发现
+// 扫描 public/audio，往里丢文件即可被自动发现（照片改由用户在页面上传，存浏览器 IndexedDB）
 function scanAssets() {
-  const photos = listFiles(path.join(publicDir, 'photos'), PHOTO_EXT).map(
-    (f) => `/photos/${encodeURIComponent(f)}`,
-  );
   const audio = listFiles(path.join(publicDir, 'audio'), AUDIO_EXT);
   const url = (f) => `/audio/${encodeURIComponent(f)}`;
   const isBgm = (f) => /^bgm/i.test(f);
   const isCrowd = (f) => /^crowd/i.test(f);
   const isLaunch = (f) => !isBgm(f) && !isCrowd(f) && /^launch/i.test(f);
   return {
-    photos,
     bgm: audio.filter(isBgm).map(url),
     // 人群倒计时人声（crowd*）：单独作为同步 BGM 播放，不混进爆炸音效池
     crowd: audio.filter(isCrowd).map(url),
@@ -46,7 +41,7 @@ const VIRTUAL_ID = 'virtual:assets';
 const RESOLVED_ID = '\0' + VIRTUAL_ID;
 
 function assetsPlugin() {
-  const dirs = [path.join(publicDir, 'photos'), path.join(publicDir, 'audio')];
+  const dirs = [path.join(publicDir, 'audio')];
   return {
     name: 'ny-fireworks-assets',
     resolveId(id) {

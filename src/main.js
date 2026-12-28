@@ -10,9 +10,34 @@ import { FireworkSystem, AMBIENT_PALETTE } from './fireworks/FireworkSystem.js';
 import { AudioManager } from './audio.js';
 import { CanvasRecorder, RECORD_PROFILES } from './recorder.js';
 import { StageCompositor } from './composite.js';
-import { makeTextPattern, makeSheepPattern, loadImage } from './patterns.js';
-import { LAYOUTS, PHOTO_CARD_STYLE, TIMELINE, FINALE_PHOTO_COUNT, FINALE_PHOTO_ORDER, PHOTO_REVEAL, CROWD_BGM, BGM, RECORD_FADE, TEXT_COLOR_THEMES } from './config.js';
-import beats from './beats.json';
+import { makeTextPattern, makeSheepPattern } from './patterns.js';
+import {
+  LAYOUTS,
+  PHOTO_CARD_STYLE,
+  TIMELINE,
+  FINALE_SCHEDULE,
+  MEDIA_LIMITS,
+  FINALE_PHOTO_COUNT,
+  FINALE_PHOTO_ORDER,
+  PHOTO_REVEAL,
+  CROWD_BGM,
+  BGM,
+  RECORD_FADE,
+  TEXT_COLOR_THEMES,
+} from './config.js';
+import builtinBeats from './beats.json';
+import {
+  loadPhotos,
+  savePhoto,
+  deletePhoto,
+  clearPhotos,
+  processPhotoFile,
+  loadCustomMusic,
+  saveCustomMusic,
+  clearCustomMusic,
+  parseBeatsJson,
+  mediaErrorMessage,
+} from './mediaStore.js';
 
 // ---------- 横竖屏布局状态 / 舞台 ----------
 const stageEl = document.getElementById('stage');
@@ -77,6 +102,7 @@ let recording = false;
 let recordCss = { w: 1920, h: 1080 };
 let compositor = null;
 let audioMix = null;
+let stageBox = { w: window.innerWidth, h: window.innerHeight };
 
 // 固定比例舞台（横屏 16:9 / 竖屏 9:16）在视口内等比缩放居中；同时刷新照片卡片 CSS 用的尺寸变量
 function layoutStageBox() {
@@ -97,7 +123,8 @@ function layoutStageBox() {
   stageEl.style.setProperty('--sw', `${w}px`);
   stageEl.style.setProperty('--sh', `${h}px`);
   stageEl.style.setProperty('--sm', `${Math.min(w, h)}px`);
-  return { w, h };
+  stageBox = { w, h };
+  return stageBox;
 }
 
 function updateViewport() {
@@ -111,6 +138,7 @@ function updateViewport() {
   camera.updateProjectionMatrix();
   fireworks.setViewport(renderer.domElement.height, TAN_HALF_FOV);
   rockets.setViewport(renderer.domElement.height, TAN_HALF_FOV);
+  refreshPhotoCardSizes();
 }
 
 // 画布流录制期间：3D 舞台按 prof.renderScale 倍渲染（横屏 1080p 档为 2x = 3840×2160，再缩到 1920×1080；竖屏档为原生渲染），
@@ -197,17 +225,6 @@ function pickThemePatterns() {
   sheepPatterns = themeSheepPatterns[idx];
 }
 
-// ---------- 照片预加载（public/photos） ----------
-// 按 assets.photos 的下标存放（vite 已按文件名自然排序），不受异步加载完成先后影响
-const photoImages = new Array(assets.photos.length);
-assets.photos.forEach((url, idx) => {
-  loadImage(url)
-    .then((img) => {
-      photoImages[idx] = { url, img };
-    })
-    .catch((err) => console.warn(err));
-});
-
 // ---------- 各类烟花的形状参数 ----------
 // 文字类共用：小而清晰的点阵粒子（低重叠、低亮度），且不照亮天空、不喷烟雾，避免文字背后泛黄晕
 const TEXT_SHAPE = {
@@ -278,6 +295,9 @@ let recordFade = null;
 
 const introEl = document.getElementById('intro');
 const startBtn = document.getElementById('startBtn');
+const startHintEl = document.getElementById('startHint');
+const introMediaStatusEl = document.getElementById('introMediaStatus');
+const openMediaBtn = document.getElementById('openMediaBtn');
 const recordAskEl = document.getElementById('recordAsk');
 const recordYesBtn = document.getElementById('recordYes');
 const recordNoBtn = document.getElementById('recordNo');
@@ -285,10 +305,40 @@ const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
 let recordQuality = 'hd';
 const replayBtn = document.getElementById('replayBtn');
 const toastEl = document.getElementById('toast');
+
+const mediaModalEl = document.getElementById('mediaModal');
+const closeMediaBtn = document.getElementById('closeMediaBtn');
+const addPhotosBtn = document.getElementById('addPhotosBtn');
+const clearPhotosBtn = document.getElementById('clearPhotosBtn');
+const photoInput = document.getElementById('photoInput');
+const photoGridEl = document.getElementById('photoGrid');
+const photoCountEl = document.getElementById('photoCount');
+const photoEmptyEl = document.getElementById('photoEmpty');
+const photoWarningEl = document.getElementById('photoWarning');
+const uploadBgmBtn = document.getElementById('uploadBgmBtn');
+const uploadBeatsBtn = document.getElementById('uploadBeatsBtn');
+const resetMusicBtn = document.getElementById('resetMusicBtn');
+const bgmInput = document.getElementById('bgmInput');
+const beatsInput = document.getElementById('beatsInput');
+const musicStatusEl = document.getElementById('musicStatus');
+const musicPendingEl = document.getElementById('musicPending');
+
+// 用户上传的照片与音乐（本地 IndexedDB，不经过服务器）
+const photoItems = [];
+let photoBusy = false;
+let musicBusy = false;
+let mediaReady = false;
+let mediaInit = null;
+let customMusic = null; // { bgmName, beatsName, size, duration, beats }
+let pendingBgm = null; // { name, size, blob, duration, buffer }
+let pendingBeats = null; // { name, text, preview }
+let activeBeats = builtinBeats;
+let photoWarningTimer = 0;
+
 // 照片卡片位置/倾斜由当前横竖屏布局写入（setCardPlacement），合成画布用同一组 left/top/tilt 复刻 DOM 卡片
 const photoCards = [
-  { el: document.getElementById('photoCard0'), img: document.getElementById('photoImg0'), tilt: -5, left: 0.295, top: 0.39, state: null, vis: null },
-  { el: document.getElementById('photoCard1'), img: document.getElementById('photoImg1'), tilt: 5, left: 0.705, top: 0.41, state: null, vis: null },
+  { el: document.getElementById('photoCard0'), img: document.getElementById('photoImg0'), tilt: -5, left: 0.295, top: 0.39, state: null, vis: null, item: null, metrics: null },
+  { el: document.getElementById('photoCard1'), img: document.getElementById('photoImg1'), tilt: 5, left: 0.705, top: 0.41, state: null, vis: null, item: null, metrics: null },
 ];
 let toastTimer = 0;
 
@@ -346,6 +396,7 @@ window.addEventListener('resize', () => {
     // 录制期间舞台保持档位方向与像素尺寸，只更新舞台在视口里的显示尺寸
     const box = layoutStageBox();
     recordCss = { w: box.w, h: box.h };
+    refreshPhotoCardSizes();
     return;
   }
   if (showRunning) {
@@ -362,6 +413,202 @@ function showToast(text, ms = 4500) {
   toastEl.classList.add('show');
   clearTimeout(toastTimer);
   toastTimer = setTimeout(() => toastEl.classList.remove('show'), ms);
+}
+
+// ---------- 照片与音乐本地管理（IndexedDB，不上传服务器） ----------
+function setPhotoWarning(text) {
+  clearTimeout(photoWarningTimer);
+  if (!text) {
+    photoWarningEl.hidden = true;
+    photoWarningEl.textContent = '';
+    return;
+  }
+  photoWarningEl.textContent = text;
+  photoWarningEl.hidden = false;
+  photoWarningTimer = setTimeout(() => {
+    photoWarningEl.hidden = true;
+  }, 9000);
+}
+
+function updateStartState() {
+  const noPhotos = photoItems.length === 0;
+  const hasPending = !!(pendingBgm || pendingBeats);
+  const busy = photoBusy || musicBusy;
+  startBtn.disabled = !mediaReady || busy || noPhotos || hasPending;
+
+  let hint = '建议开启声音 · 自动适配横竖屏';
+  let warn = false;
+  if (!mediaReady) hint = '正在读取本地照片与音乐…';
+  else if (photoBusy) hint = '正在处理照片，请稍候…';
+  else if (musicBusy) hint = '正在校验音乐文件，请稍候…';
+  else if (noPhotos) {
+    hint = '请先上传至少 1 张照片（点下方“照片与音乐设置”）';
+    warn = true;
+  } else if (pendingBgm && !pendingBeats) {
+    hint = '已选择 BGM，请再上传对应的 beats.json 后才能开始';
+    warn = true;
+  } else if (pendingBeats && !pendingBgm) {
+    hint = '已选择 beats.json，请再上传对应的 BGM 后才能开始';
+    warn = true;
+  } else if (hasPending) {
+    hint = '自定义音乐尚未启用成功，请在“照片与音乐设置”中重试或恢复内置';
+    warn = true;
+  }
+  startHintEl.textContent = hint;
+  startHintEl.classList.toggle('warn', warn);
+
+  const musicLabel = customMusic
+    ? `自定义（${customMusic.bgmName.length > 18 ? `${customMusic.bgmName.slice(0, 16)}…` : customMusic.bgmName}）`
+    : '内置';
+  introMediaStatusEl.textContent = `照片 ${photoItems.length}/${MEDIA_LIMITS.maxPhotos} · 音乐：${musicLabel}`;
+  photoCountEl.textContent = `${photoItems.length}/${MEDIA_LIMITS.maxPhotos}`;
+
+  addPhotosBtn.disabled = photoBusy;
+  clearPhotosBtn.disabled = photoBusy || noPhotos;
+  uploadBgmBtn.disabled = musicBusy;
+  uploadBeatsBtn.disabled = musicBusy;
+  resetMusicBtn.disabled = musicBusy || (!customMusic && !pendingBgm && !pendingBeats);
+}
+
+function updateMusicUI() {
+  const info = customMusic ? customMusic.beats : builtinBeats;
+  const total = customMusic ? customMusic.duration : audio.bgmDuration() || builtinBeats.duration_sec || 0;
+  const name = customMusic ? customMusic.bgmName : '内置音乐';
+  const strongCount = Array.isArray(info.strong_beats_sec) ? info.strong_beats_sec.length : 0;
+  let status = `当前使用：${name} · ${total.toFixed(1)}s · BPM ${Number(info.bpm || 0).toFixed(1)} · ${info.beats_sec.length} 拍（强拍 ${strongCount}）`;
+  if (customMusic) status += ` · 节拍文件：${customMusic.beatsName}`;
+  if (customMusic && total < 58) status += '（时长偏短，照片较多时轮次会自动加快）';
+  musicStatusEl.textContent = status;
+
+  const parts = [];
+  if (pendingBgm && pendingBeats) {
+    parts.push(
+      musicBusy
+        ? '正在校验并启用自定义音乐…'
+        : '已选择 BGM 与 beats.json，但尚未启用成功；请检查提示后重新上传，或点击“恢复内置”。',
+    );
+  } else if (pendingBgm) {
+    parts.push(`已选择 BGM「${pendingBgm.name}」（${pendingBgm.duration.toFixed(1)}s），请再上传对应的 beats.json 才能启用自定义音乐。`);
+  } else if (pendingBeats) {
+    parts.push(`已选择节拍文件「${pendingBeats.name}」（${pendingBeats.preview.beats_sec.length} 拍），请再上传对应的 BGM 才能启用自定义音乐。`);
+  }
+  if (musicBusy && !(pendingBgm && pendingBeats)) parts.push('正在读取并校验文件…');
+  musicPendingEl.hidden = parts.length === 0;
+  musicPendingEl.textContent = parts.join(' ');
+}
+
+function makePhotoItem(record) {
+  return { ...record, url: URL.createObjectURL(record.blob), thumbUrl: URL.createObjectURL(record.thumb) };
+}
+
+function disposePhotoItem(item) {
+  if (!item) return;
+  item._preload = null;
+  try {
+    URL.revokeObjectURL(item.url);
+    URL.revokeObjectURL(item.thumbUrl);
+  } catch {
+    /* ignore */
+  }
+}
+
+function renderPhotoGrid() {
+  photoGridEl.textContent = '';
+  for (const item of photoItems) {
+    const cell = document.createElement('div');
+    cell.className = 'photo-item';
+    cell.title = item.name;
+    const img = document.createElement('img');
+    img.src = item.thumbUrl;
+    img.alt = item.name || '已上传照片';
+    img.draggable = false;
+    const del = document.createElement('button');
+    del.type = 'button';
+    del.className = 'photo-del';
+    del.dataset.id = item.id;
+    del.setAttribute('aria-label', `删除照片 ${item.name || ''}`.trim());
+    del.textContent = '×';
+    cell.append(img, del);
+    photoGridEl.appendChild(cell);
+  }
+  photoEmptyEl.hidden = photoItems.length > 0;
+  updateStartState();
+}
+
+async function activateCustomMusic(bgm, beatsEntry, beats) {
+  const record = {
+    bgmName: bgm.name,
+    beatsName: beatsEntry.name,
+    size: bgm.size,
+    duration: bgm.duration,
+    beats,
+    bgmBlob: bgm.blob,
+  };
+  await saveCustomMusic(record);
+  audio.setBgmBuffer(bgm.buffer);
+  activeBeats = beats;
+  customMusic = { bgmName: record.bgmName, beatsName: record.beatsName, size: record.size, duration: record.duration, beats };
+  pendingBgm = null;
+  pendingBeats = null;
+  showToast(`已启用自定义 BGM（${bgm.name}）`, 3400);
+}
+
+async function initMedia() {
+  try {
+    const photos = await loadPhotos();
+    for (const record of photos) photoItems.push(makePhotoItem(record));
+  } catch (err) {
+    console.warn(err);
+    showToast(`读取本地照片失败：${mediaErrorMessage(err)}`, 5200);
+  }
+  renderPhotoGrid();
+
+  try {
+    await audioReady;
+    let saved = null;
+    try {
+      saved = await loadCustomMusic();
+    } catch (err) {
+      console.warn(err);
+    }
+    if (saved) {
+      try {
+        const buffer = await audio.decodeAudioBlob(saved.bgmBlob);
+        const beats = parseBeatsJson(
+          JSON.stringify({ bpm: saved.beats.bpm, beats_sec: saved.beats.beats_sec, strong_beats_sec: saved.beats.strong_beats_sec }),
+          buffer.duration,
+        );
+        audio.setBgmBuffer(buffer);
+        activeBeats = beats;
+        customMusic = {
+          bgmName: saved.bgmName || '自定义音乐',
+          beatsName: saved.beatsName || 'beats.json',
+          size: saved.size || saved.bgmBlob.size,
+          duration: buffer.duration,
+          beats,
+        };
+      } catch (err) {
+        console.warn(err);
+        try {
+          await clearCustomMusic();
+        } catch {
+          /* ignore */
+        }
+        audio.useBuiltinBgm();
+        activeBeats = builtinBeats;
+        customMusic = null;
+        showToast('已保存的自定义音乐无法解码，已恢复内置音乐', 4800);
+      }
+    } else {
+      audio.useBuiltinBgm();
+      activeBeats = builtinBeats;
+    }
+  } catch (err) {
+    console.warn(err);
+  }
+  mediaReady = true;
+  updateMusicUI();
+  updateStartState();
 }
 
 const recorder = new CanvasRecorder({
@@ -383,11 +630,50 @@ const v3 = (p) => new THREE.Vector3(p[0], p[1], p[2]);
 const pickPalette = () => AMBIENT_PALETTE[(Math.random() * AMBIENT_PALETTE.length) | 0];
 
 // ---------- 终章照片卡片（真实图片 + 圆角金边，DOM 叠加在画布上；横屏左右并排 / 竖屏上下堆叠） ----------
+function cardSpec(i, solo) {
+  return solo && layout.photo.solo ? layout.photo.solo : layout.photo.cards[i];
+}
+
+function cardMetrics(solo) {
+  const p = layout.photo;
+  if (!solo) return { maxW: p.maxW, maxH: p.maxH };
+  return { maxW: p.soloMaxW ?? p.maxW, maxH: p.soloMaxH ?? p.maxH };
+}
+
+// 卡片按图片自身方向 contain 适配边界（不裁切、不变形，允许小图放大）；DOM 与 composite 录制用同一套比例
+function sizeCardImage(c, item, metrics) {
+  if (!item || !item.width || !item.height || !stageBox.w || !stageBox.h) return;
+  const fit = Math.min((metrics.maxW * stageBox.w) / item.width, (metrics.maxH * stageBox.h) / item.height);
+  c.img.style.width = `${Math.max(1, item.width * fit).toFixed(2)}px`;
+  c.img.style.height = `${Math.max(1, item.height * fit).toFixed(2)}px`;
+}
+
+function refreshPhotoCardSizes() {
+  for (const c of photoCards) {
+    if (c.item && c.metrics && c.state) sizeCardImage(c, c.item, c.metrics);
+  }
+}
+
+function preloadPhotoItem(item) {
+  if (!item || item._preload) return;
+  const img = new Image();
+  img.decoding = 'async';
+  img.src = item.url;
+  item._preload = img;
+}
+
 function showPhotoCard(i, item, solo = false) {
   const c = photoCards[i];
-  const spec = solo && layout.photo.solo ? layout.photo.solo : layout.photo.cards[i];
+  const spec = cardSpec(i, solo);
   setCardPlacement(c, spec);
+  const metrics = cardMetrics(solo);
+  c.item = item;
+  c.metrics = metrics;
+  c.el.style.setProperty('--card-max-w', String(metrics.maxW));
+  c.el.style.setProperty('--card-max-h', String(metrics.maxH));
+  sizeCardImage(c, item, metrics);
   c.img.src = item.url;
+  item._preload = null;
   c.el.style.visibility = 'visible';
   c.state = { phase: 'in', age: 0 };
 }
@@ -403,8 +689,14 @@ function resetPhotoCards() {
     setCardPlacement(c, layout.photo.cards[i]);
     c.state = null;
     c.vis = null;
+    c.item = null;
+    c.metrics = null;
     c.el.style.visibility = 'hidden';
     c.el.style.opacity = '0';
+    c.el.style.removeProperty('--card-max-w');
+    c.el.style.removeProperty('--card-max-h');
+    c.img.style.removeProperty('width');
+    c.img.style.removeProperty('height');
   });
 }
 
@@ -443,11 +735,14 @@ function updatePhotoCards(dt) {
   }
 }
 
-// 按 beats.json 生成节拍烟花排程：每拍都打、强拍每 4 拍加大；发射提前 launchDur 秒，让炸开时刻落在拍点上
+// 按当前 beats（内置或用户上传）生成节拍烟花排程：每拍都打、强拍加大；发射提前 launchDur 秒，让炸开时刻落在拍点上
 function buildBeatPlan(showEnd, closingAt, thanksAt = Infinity) {
   const plan = [];
   const beatCfg = layout.beat;
   if (!beatCfg.enabled) return plan;
+  const data = activeBeats;
+  if (!data || !Array.isArray(data.beats_sec)) return plan;
+  const strongBeats = Array.isArray(data.strong_beats_sec) ? data.strong_beats_sec : [];
   const { strong, normal, openingQuietUntil, closingAvoidBefore, closingAvoidAfter, thanksQuietBefore, endMargin } = beatCfg;
   const avoidFrom = closingAt - closingAvoidBefore;
   const avoidTo = closingAt + closingAvoidAfter;
@@ -455,12 +750,12 @@ function buildBeatPlan(showEnd, closingAt, thanksAt = Infinity) {
   const randIn = ([a, b]) => a + Math.random() * (b - a);
   const bx = layout.burstXScale;
   let strongIdx = 0;
-  beats.beats_sec.forEach((time, i) => {
+  data.beats_sec.forEach((time, i) => {
     if (time < openingQuietUntil) return;
     if (time > showEnd - endMargin) return;
     if (time >= avoidFrom && time <= avoidTo) return;
     if (time >= quietFrom) return;
-    const isStrong = beats.strong_beats_sec.some((s) => Math.abs(s - time) < 0.02);
+    const isStrong = strongBeats.some((s) => Math.abs(s - time) < 0.02);
     const side = i % 2 === 0 ? -1 : 1;
     let cfg;
     let type;
@@ -496,8 +791,44 @@ function updateBeatFireworks() {
   }
 }
 
+// 终章照片时段结束锚点 E：完整演出尽量对齐 60 秒，且音乐淡出结束要早于 BGM 实际结束
+function computeFinaleAnchor(bgmDuration) {
+  const F = TIMELINE.finaleLaunch;
+  const tail = TIMELINE.finaleReplayDelay + RECORD_FADE.duration + RECORD_FADE.holdBlack;
+  const duration =
+    Number.isFinite(bgmDuration) && bgmDuration > 0 ? bgmDuration : FINALE_SCHEDULE.targetDuration + FINALE_SCHEDULE.bgmEndGuard;
+  const targetEnd = Math.min(FINALE_SCHEDULE.targetDuration, duration - FINALE_SCHEDULE.bgmEndGuard);
+  return Math.round(Math.max(F + 2, targetEnd - tail) * 1000) / 1000;
+}
+
+// 照片按时段均匀排布，空余时段穿插普通烟花；<10 张单张/轮，>=10 张双张/轮（奇数末张单人）
+function buildFinaleSchedule(photoCount) {
+  const F = TIMELINE.finaleLaunch;
+  const bgmDuration = audio.bgmDuration() || activeBeats?.duration_sec || builtinBeats.duration_sec || FINALE_SCHEDULE.targetDuration;
+  const anchor = computeFinaleAnchor(bgmDuration);
+  const perRound = photoCount < FINALE_SCHEDULE.singlePhotoLimit ? 1 : 2;
+  const rounds = Math.max(1, Math.ceil(photoCount / perRound));
+  const slotCount = Math.max(FINALE_SCHEDULE.minSlots, rounds);
+  const gap = (anchor - F) / (slotCount - 1);
+  const slotTimes = Array.from({ length: slotCount }, (_, i) => F + i * gap);
+  const photoSlotIndices = [];
+  if (slotCount === rounds) {
+    for (let i = 0; i < slotCount; i++) photoSlotIndices.push(i);
+  } else {
+    for (let j = 0; j < rounds; j++) {
+      const idx = rounds === 1 ? Math.floor((slotCount - 1) / 2) : Math.round((j * (slotCount - 1)) / (rounds - 1));
+      photoSlotIndices.push(idx);
+    }
+  }
+  return { F, anchor, bgmDuration, perRound, rounds, slotCount, gap, slotTimes, photoSlotIndices };
+}
+
 function startShow() {
   const L = layout;
+  if (!photoItems.length) {
+    showToast('请先上传至少 1 张照片', 3600);
+    return;
+  }
   pickThemePatterns();
   replayBtn.hidden = true;
   fireworks.clearShapes();
@@ -601,39 +932,56 @@ function startShow() {
     fireworks.launchComet(v3([0, 43, -74]), { dur: 1.95, palette: 'gold', type: 'grand', power: 1.2 });
   });
 
-  // 5. 终章：照片每屏两张（横屏左右并排 / 竖屏上下堆叠，带倾斜），依次发射、逐屏轮换展示
+  // 5. 终章：按照片张数与 BGM 时长自适应排期（<10 张每轮 1 张居中；>=10 张每轮 2 张，奇数末张居中），
+  //    空余时段穿插普通烟花；照片按各自方向 contain 展示在固定边界内
   const F = TIMELINE.finaleLaunch;
-  const orderedPhotos = photoImages.filter(Boolean);
+  const orderedPhotos = photoItems.slice();
   const ordered = FINALE_PHOTO_ORDER === 'random' ? shuffle(orderedPhotos) : orderedPhotos;
   const want = FINALE_PHOTO_COUNT > 0 ? Math.min(FINALE_PHOTO_COUNT, ordered.length) : ordered.length;
   const picks = ordered.slice(0, want);
   const count = picks.length;
-  const rounds = Math.ceil(count / 2);
-  let lastLaunch = F;
+  if (count === 0) {
+    showToast('请先上传至少 1 张照片', 3600);
+    return;
+  }
+  const sched = buildFinaleSchedule(count);
+  const { anchor, perRound, slotCount, gap, slotTimes, photoSlotIndices } = sched;
+  const roundBySlot = new Map(photoSlotIndices.map((slotIdx, roundIdx) => [slotIdx, roundIdx]));
 
-  if (count > 0) {
-    at(F, () => fireworks.setAmbientInterval(1.35, 2.5));
-    const sideShells = [
-      ['cascade', 'purple'],
-      ['peony', 'pink'],
-      ['willow', 'gold'],
-      ['dahlia', 'white'],
-      ['glitter', 'blue'],
-      ['dahlia', 'violet'],
-      ['peony', 'magenta'],
-      ['cascade', 'violet'],
-    ];
-    for (let r = 0; r < rounds; r++) {
-      const roundT = F + r * TIMELINE.finaleStagger;
-      lastLaunch = roundT;
-      const hasPair = !!picks[r * 2 + 1];
-      for (let k = 0; k < 2; k++) {
-        const item = picks[r * 2 + k];
-        if (!item) break;
-        const solo = !!L.photo.solo && !hasPair;
+  at(F, () => fireworks.setAmbientInterval(1.35, 2.5));
+  const sideShells = [
+    ['cascade', 'purple'],
+    ['peony', 'pink'],
+    ['willow', 'gold'],
+    ['dahlia', 'white'],
+    ['glitter', 'blue'],
+    ['dahlia', 'violet'],
+    ['peony', 'magenta'],
+    ['cascade', 'violet'],
+  ];
+  const fillerShells = [
+    ['grand', 'gold'],
+    ['dahlia', 'white'],
+    ['cascade', 'purple'],
+    ['willow', 'gold'],
+    ['peony', 'pink'],
+    ['dahlia', 'violet'],
+    ['cascade', 'blue'],
+    ['grand', 'pink'],
+  ];
+  let fillerIdx = 0;
+  for (let i = 0; i < slotCount; i++) {
+    const slotT = slotTimes[i];
+    const roundIdx = roundBySlot.get(i);
+    if (roundIdx !== undefined) {
+      const start = roundIdx * perRound;
+      const items = picks.slice(start, start + perRound);
+      const solo = perRound === 1 || items.length === 1;
+      at(Math.max(0, slotT - 0.35), () => items.forEach(preloadPhotoItem));
+      items.forEach((item, k) => {
         const slotPos = solo && L.photo.soloSlot ? L.photo.soloSlot : L.photo.slots[k];
-        const launchT = roundT + k * PHOTO_REVEAL.sideDelay;
-        // 依次发射：火箭升到相框位置炸开金色大花，随后照片卡片淡入（奇数张最后一张居中）
+        const launchT = slotT + k * PHOTO_REVEAL.sideDelay;
+        // 依次发射：火箭升到相框位置炸开金色大花，随后照片卡片淡入（单人/单张及奇数末张居中）
         at(launchT, () =>
           fireworks.launchBurstShell(PHOTO_REVEAL.type, v3(slotPos), {
             palette: PHOTO_REVEAL.palette,
@@ -643,20 +991,22 @@ function startShow() {
           }),
         );
         at(launchT + PHOTO_REVEAL.launchDur, () => showPhotoCard(k, item, solo));
-      }
-      if (r < rounds - 1) at(roundT + TIMELINE.finaleStagger, () => hidePhotoCards());
+      });
+      const hideT = i < slotCount - 1 ? slotTimes[i + 1] : anchor + TIMELINE.finaleClosingDelay - 0.6;
+      at(hideT, () => hidePhotoCards());
       if (!beatMode) {
+        const r = roundIdx;
         const [typeA, palA] = sideShells[r % sideShells.length];
         const [typeB, palB] = sideShells[(r + 3) % sideShells.length];
         const side = r % 2 === 0 ? -1 : 1;
-        at(roundT + 1.55, () =>
+        at(slotT + gap * 0.38, () =>
           burst(typeA, [side * (42 + (r % 3) * 3), 27 + (r % 4) * 2.5, -80 - (r % 2) * 5], {
             palette: palA,
             launchDur: 0.84,
             power: 0.84,
           }),
         );
-        at(roundT + 2.75, () =>
+        at(slotT + gap * 0.67, () =>
           burst(typeB, [-side * (40 + ((r + 1) % 3) * 3), 31 + ((r + 2) % 3) * 2.5, -84 - (r % 2) * 3], {
             palette: palB,
             launchDur: 0.84,
@@ -664,20 +1014,39 @@ function startShow() {
           }),
         );
       }
+    } else {
+      // 空余时段穿插普通特色烟花（两发大烟花 + 两发低空小花），让节奏不断档
+      const fi = fillerIdx++;
+      const [typeA, palA] = fillerShells[fi % fillerShells.length];
+      const [typeB, palB] = fillerShells[(fi + 3) % fillerShells.length];
+      const side = fi % 2 === 0 ? -1 : 1;
+      at(slotT, () =>
+        burst(typeA, [side * (38 + (fi % 3) * 4), 30 + (fi % 4) * 2.2, -80 - (fi % 2) * 5], {
+          palette: palA,
+          launchDur: 0.86,
+          power: 1.0,
+        }),
+      );
+      at(slotT + 0.16, () =>
+        burst(typeB, [-side * (35 + ((fi + 1) % 3) * 4), 26 + ((fi + 2) % 3) * 2.5, -78 - (fi % 2) * 4], {
+          palette: palB,
+          launchDur: 0.82,
+          power: 0.9,
+        }),
+      );
+      const lowA = [side * (18 + Math.random() * 12), 14 + Math.random() * 6, -74 - Math.random() * 8];
+      const lowB = [-side * (18 + Math.random() * 12), 14 + Math.random() * 6, -74 - Math.random() * 8];
+      at(slotT + 0.05, () => burst('glitter', lowA, { palette: pickPalette(), launchDur: 0.68, power: 0.7 }));
+      at(slotT + 0.32, () => burst('peony', lowB, { palette: pickPalette(), launchDur: 0.66, power: 0.66 }));
     }
-  } else {
-    at(TIMELINE.finaleLaunch, () => showToast('未在 public/photos 找到照片，终章用大烟花代替'));
-    const fallback = L.photo.fallbackShells;
-    fallback.forEach((p, i) => {
-      at(TIMELINE.finaleLaunch + 0.55 + i * 0.3, () => fireworks.launchGrandShell(v3(p)));
-    });
   }
 
-  // 6. 收尾齐放（在最后一张照片之后）
-  const C = lastLaunch + TIMELINE.finaleClosingDelay;
-  const thanksT = lastLaunch + TIMELINE.finaleThanksDelay;
+  // 6. 收尾齐放（固定锚点 E 之后，1~20 张照片都落在相近的总时长）
+  const C = anchor + TIMELINE.finaleClosingDelay;
+  const thanksT = anchor + TIMELINE.finaleThanksDelay;
   const thanksT2 = thanksT + TIMELINE.finaleThanksStagger;
-  beatPlan = buildBeatPlan(lastLaunch + TIMELINE.finaleReplayDelay, C, thanksT);
+  const replayAt = anchor + TIMELINE.finaleReplayDelay;
+  beatPlan = buildBeatPlan(replayAt, C, thanksT);
   beatNext = 0;
   at(C - 0.6, () => hidePhotoCards());
   at(C, () => burst('grand', [0, 40, -76], { palette: 'white', launchDur: 0.9, power: 1.3 }));
@@ -707,7 +1076,7 @@ function startShow() {
     fireworks.setAmbientInterval(1.2, 2.6);
     if (beatMode) fireworks.setAmbientEnabled(true);
   };
-  at(lastLaunch + TIMELINE.finaleReplayDelay, () => {
+  at(replayAt, () => {
     if (recording && compositor && RECORD_FADE.duration > 0) {
       // 录屏结尾：冻结最后一帧渐暗到黑屏，保持黑帧后再停止录制并显示重播
       recordFade = {
@@ -729,7 +1098,242 @@ function startShow() {
   events.sort((a, b) => a.t - b.t);
 }
 
+// ---------- 照片 / 音乐管理交互 ----------
+function openMediaModal() {
+  mediaModalEl.classList.remove('hidden');
+}
+
+function closeMediaModal() {
+  mediaModalEl.classList.add('hidden');
+}
+
+function validateBgmFile(file) {
+  if (!file || !file.size) throw new Error('BGM 文件为空');
+  const looksAudio = (file.type && file.type.startsWith('audio/')) || /\.(mp3|wav|ogg|m4a|aac|flac|opus|webm)$/i.test(file.name || '');
+  if (!looksAudio) throw new Error('请选择 MP3 / WAV / OGG / M4A 等音频文件作为 BGM');
+  const maxMb = Math.round(MEDIA_LIMITS.maxBgmBytes / (1024 * 1024));
+  if (file.size > MEDIA_LIMITS.maxBgmBytes) throw new Error(`BGM 文件不能超过 ${maxMb}MB`);
+}
+
+function validateBeatsFile(file) {
+  if (!file || !file.size) throw new Error('beats.json 文件为空');
+  const name = file.name || '';
+  if (!/\.json$/i.test(name) && !(file.type && /json/i.test(file.type))) throw new Error('请选择 .json 格式的节拍文件');
+}
+
+async function handlePhotoFiles(fileList) {
+  const files = Array.from(fileList || []);
+  if (!files.length || photoBusy) return;
+  const remaining = MEDIA_LIMITS.maxPhotos - photoItems.length;
+  if (remaining <= 0) {
+    const msg = `最多上传 ${MEDIA_LIMITS.maxPhotos} 张照片`;
+    setPhotoWarning(msg);
+    showToast(msg, 3600);
+    return;
+  }
+  const warnings = [];
+  if (files.length > remaining) warnings.push(`最多 ${MEDIA_LIMITS.maxPhotos} 张，已忽略多出的 ${files.length - remaining} 张`);
+  const toProcess = files.slice(0, remaining);
+  photoBusy = true;
+  setPhotoWarning('');
+  updateStartState();
+  let added = 0;
+  for (const file of toProcess) {
+    try {
+      const record = await processPhotoFile(file);
+      await savePhoto(record);
+      photoItems.push(makePhotoItem(record));
+      added++;
+      renderPhotoGrid();
+    } catch (err) {
+      warnings.push(`${file.name || '图片'}：${mediaErrorMessage(err)}`);
+    }
+  }
+  photoBusy = false;
+  renderPhotoGrid();
+  if (warnings.length) {
+    setPhotoWarning(warnings.join('；'));
+    showToast(warnings[0], 5600);
+  } else if (added > 0) {
+    showToast(`已添加 ${added} 张照片`, 2400);
+  }
+}
+
+async function handleDeletePhoto(id) {
+  if (photoBusy) return;
+  const idx = photoItems.findIndex((p) => p.id === id);
+  if (idx < 0) return;
+  const item = photoItems[idx];
+  photoBusy = true;
+  updateStartState();
+  try {
+    await deletePhoto(id);
+    photoItems.splice(idx, 1);
+    disposePhotoItem(item);
+  } catch (err) {
+    showToast(`删除照片失败：${mediaErrorMessage(err)}`, 4200);
+  } finally {
+    photoBusy = false;
+    renderPhotoGrid();
+  }
+}
+
+async function handleClearPhotos() {
+  if (photoBusy || !photoItems.length) return;
+  if (!window.confirm('确定清空全部已上传照片吗？')) return;
+  photoBusy = true;
+  updateStartState();
+  try {
+    await clearPhotos();
+    for (const item of photoItems) disposePhotoItem(item);
+    photoItems.length = 0;
+    setPhotoWarning('');
+    showToast('已清空照片', 2200);
+  } catch (err) {
+    showToast(`清空照片失败：${mediaErrorMessage(err)}`, 4200);
+  } finally {
+    photoBusy = false;
+    renderPhotoGrid();
+  }
+}
+
+openMediaBtn.addEventListener('click', openMediaModal);
+closeMediaBtn.addEventListener('click', closeMediaModal);
+mediaModalEl.addEventListener('click', (e) => {
+  if (e.target === mediaModalEl) closeMediaModal();
+});
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && !mediaModalEl.classList.contains('hidden')) closeMediaModal();
+});
+
+addPhotosBtn.addEventListener('click', () => {
+  if (!photoBusy) photoInput.click();
+});
+
+clearPhotosBtn.addEventListener('click', handleClearPhotos);
+
+photoInput.addEventListener('change', async () => {
+  const files = photoInput.files ? Array.from(photoInput.files) : [];
+  photoInput.value = '';
+  await handlePhotoFiles(files);
+});
+
+photoGridEl.addEventListener('click', (e) => {
+  const btn = e.target.closest('.photo-del');
+  if (btn && btn.dataset.id) handleDeletePhoto(btn.dataset.id);
+});
+
+uploadBgmBtn.addEventListener('click', () => {
+  if (!musicBusy) bgmInput.click();
+});
+
+uploadBeatsBtn.addEventListener('click', () => {
+  if (!musicBusy) beatsInput.click();
+});
+
+resetMusicBtn.addEventListener('click', async () => {
+  if (musicBusy) return;
+  musicBusy = true;
+  pendingBgm = null;
+  pendingBeats = null;
+  audio.useBuiltinBgm();
+  activeBeats = builtinBeats;
+  customMusic = null;
+  updateMusicUI();
+  updateStartState();
+  let failed = null;
+  try {
+    await clearCustomMusic();
+  } catch (err) {
+    failed = err;
+  }
+  musicBusy = false;
+  updateMusicUI();
+  updateStartState();
+  if (failed) showToast(`已切回内置音乐，但清除本地自定义音乐失败：${mediaErrorMessage(failed)}`, 5200);
+  else showToast('已恢复内置音乐', 2600);
+});
+
+bgmInput.addEventListener('change', async () => {
+  const file = bgmInput.files && bgmInput.files[0];
+  bgmInput.value = '';
+  if (!file || musicBusy) return;
+  musicBusy = true;
+  updateMusicUI();
+  updateStartState();
+  try {
+    validateBgmFile(file);
+    const buffer = await audio.decodeAudioBlob(file);
+    if (!buffer || !Number.isFinite(buffer.duration) || buffer.duration <= 0) throw new Error('BGM 解码失败，请换一个音频文件');
+    if (buffer.duration < MEDIA_LIMITS.minBgmDuration) {
+      throw new Error(
+        `BGM 时长过短（${buffer.duration.toFixed(1)}s），至少需要 ${MEDIA_LIMITS.minBgmDuration} 秒，建议使用约 60 秒的音乐`,
+      );
+    }
+    pendingBgm = { name: file.name || '自定义音乐', size: file.size, blob: file, duration: buffer.duration, buffer };
+    if (pendingBeats) {
+      let beats;
+      try {
+        beats = parseBeatsJson(pendingBeats.text, pendingBgm.duration);
+      } catch (err) {
+        pendingBeats = null;
+        throw err;
+      }
+      await activateCustomMusic(pendingBgm, pendingBeats, beats);
+    } else {
+      showToast('已选择 BGM，请再上传对应的 beats.json 才能启用', 4400);
+    }
+  } catch (err) {
+    showToast(mediaErrorMessage(err), 5600);
+  } finally {
+    musicBusy = false;
+    updateMusicUI();
+    updateStartState();
+  }
+});
+
+beatsInput.addEventListener('change', async () => {
+  const file = beatsInput.files && beatsInput.files[0];
+  beatsInput.value = '';
+  if (!file || musicBusy) return;
+  musicBusy = true;
+  updateMusicUI();
+  updateStartState();
+  try {
+    validateBeatsFile(file);
+    const text = await file.text();
+    const preview = parseBeatsJson(text);
+    let beats = null;
+    if (pendingBgm) beats = parseBeatsJson(text, pendingBgm.duration);
+    const entry = { name: file.name || 'beats.json', text, preview };
+    pendingBeats = entry;
+    if (pendingBgm) await activateCustomMusic(pendingBgm, entry, beats);
+    else showToast(`已选择 beats.json（${preview.beats_sec.length} 拍），请再上传对应的 BGM 才能启用`, 4400);
+  } catch (err) {
+    showToast(mediaErrorMessage(err), 5600);
+  } finally {
+    musicBusy = false;
+    updateMusicUI();
+    updateStartState();
+  }
+});
+
 async function beginShow() {
+  if (!mediaReady || photoBusy || musicBusy) {
+    showToast('本地照片或音乐还在处理中，请稍候', 3200);
+    return;
+  }
+  if (photoItems.length === 0) {
+    introEl.classList.remove('hidden');
+    showToast('请先上传至少 1 张照片', 3600);
+    return;
+  }
+  if (pendingBgm || pendingBeats) {
+    introEl.classList.remove('hidden');
+    openMediaModal();
+    showToast('请先补传对应的 beats.json 或 BGM，或恢复内置音乐', 4600);
+    return;
+  }
   introEl.classList.add('hidden');
   recordAskEl.classList.add('hidden');
   await audio.unlock();
@@ -738,6 +1342,16 @@ async function beginShow() {
 }
 
 startBtn.addEventListener('click', () => {
+  if (startBtn.disabled) return;
+  if (photoItems.length === 0) {
+    showToast('请先上传至少 1 张照片', 3600);
+    return;
+  }
+  if (pendingBgm || pendingBeats) {
+    openMediaModal();
+    showToast('请先补传对应的 beats.json 或 BGM，或恢复内置音乐', 4600);
+    return;
+  }
   if (CanvasRecorder.supported()) recordAskEl.classList.remove('hidden');
   else beginShow();
 });
@@ -800,10 +1414,15 @@ recordYesBtn.addEventListener('click', async () => {
   if (!ok) showToast('未能开启录屏，直接开始播放', 4200);
 });
 
-replayBtn.addEventListener('click', () => {
+replayBtn.addEventListener('click', async () => {
   if (!recording) syncOrientation();
+  await audioReady;
   startShow();
 });
+
+updateMusicUI();
+updateStartState();
+mediaInit = initMedia();
 
 // ---------- 主循环 ----------
 const clock = { last: performance.now(), time: 0 };

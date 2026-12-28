@@ -8,6 +8,7 @@ export class AudioManager {
     this.ctx = null;
     this.master = null;
     this.bgmBuffer = null;
+    this.builtinBgmBuffer = null;
     this.crowdBuffer = null;
     this.boomBuffers = [];
     this.launchBuffers = [];
@@ -49,8 +50,9 @@ export class AudioManager {
       jobs.push(
         load(this.bgmUrls[0])
           .then((buf) => {
-            this.bgmBuffer = buf;
-            if (this.wantBgm) this.startBgm();
+            this.builtinBgmBuffer = buf;
+            if (!this.bgmBuffer) this.bgmBuffer = buf;
+            if (this.wantBgm && this.bgmBuffer === buf) this.startBgm();
           })
           .catch(() => {}),
       );
@@ -80,6 +82,25 @@ export class AudioManager {
       );
     }
     await Promise.all(jobs);
+  }
+
+  // 解码用户上传的本地 BGM（File/Blob），返回 AudioBuffer 供试听时长与后续播放
+  async decodeAudioBlob(blob) {
+    if (!this.ctx) throw new Error('当前浏览器不支持音频播放');
+    const ab = await blob.arrayBuffer();
+    return this.ctx.decodeAudioData(ab);
+  }
+
+  setBgmBuffer(buffer) {
+    if (buffer) this.bgmBuffer = buffer;
+  }
+
+  useBuiltinBgm() {
+    if (this.builtinBgmBuffer) this.bgmBuffer = this.builtinBgmBuffer;
+  }
+
+  bgmDuration() {
+    return this.bgmBuffer ? this.bgmBuffer.duration : 0;
   }
 
   // 必须在用户点击后调用：解锁 AudioContext（BGM 由 startShow 里的 startBgm 从头播放）

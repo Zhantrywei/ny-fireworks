@@ -33,8 +33,61 @@
           <p class="kicker">2027 · 羊年大吉</p>
           <h1 class="title">跨年烟花秀</h1>
           <p class="subtitle">海风、大桥，和为你绽放的夜空</p>
-          <button id="startBtn" class="btn primary" type="button">点击开始</button>
-          <p class="hint">建议开启声音 · 自动适配横竖屏</p>
+          <button id="startBtn" class="btn primary" type="button" disabled>点击开始</button>
+          <p id="startHint" class="hint start-hint">请先上传至少 1 张照片（点下方“照片与音乐设置”）</p>
+          <div class="intro-media">
+            <button id="openMediaBtn" class="btn ghost media-entry" type="button">照片与音乐设置</button>
+            <p id="introMediaStatus" class="intro-status">照片 0/20 · 音乐：内置</p>
+          </div>
+        </div>
+      </div>
+
+      <div id="mediaModal" class="overlay media-modal hidden" role="dialog" aria-modal="true" aria-labelledby="mediaTitle">
+        <div class="media-card">
+          <div class="media-card-head">
+            <div>
+              <p class="media-kicker">仅保存在本机浏览器 · 不上传服务器</p>
+              <h2 id="mediaTitle" class="media-title">照片与音乐</h2>
+            </div>
+            <button id="closeMediaBtn" class="btn ghost small" type="button">完成</button>
+          </div>
+
+          <section class="media-section">
+            <div class="media-row">
+              <h3 class="media-section-title">照片 <span id="photoCount" class="media-count">0/20</span></h3>
+              <div class="media-actions">
+                <button id="addPhotosBtn" class="btn ghost small" type="button">添加照片</button>
+                <button id="clearPhotosBtn" class="btn ghost small" type="button" disabled>清空</button>
+              </div>
+            </div>
+            <input id="photoInput" type="file" accept="image/*" multiple hidden />
+            <p class="media-note">
+              最多 20 张，单张不超过 10MB；照片不会上传到服务器。超过 10MB 建议先用
+              <a href="https://www.caesium.cn/" target="_blank" rel="noopener noreferrer">Caesium</a> 压缩后再上传。
+            </p>
+            <div id="photoGrid" class="photo-grid"></div>
+            <p id="photoEmpty" class="media-empty">还没有照片，请先上传至少 1 张照片</p>
+            <p id="photoWarning" class="media-warning" hidden></p>
+          </section>
+
+          <section class="media-section">
+            <div class="media-row">
+              <h3 class="media-section-title">背景音乐与节拍</h3>
+              <div class="media-actions">
+                <button id="uploadBgmBtn" class="btn ghost small" type="button">上传 BGM</button>
+                <button id="uploadBeatsBtn" class="btn ghost small" type="button">上传 beats.json</button>
+                <button id="resetMusicBtn" class="btn ghost small" type="button" disabled>恢复内置</button>
+              </div>
+            </div>
+            <input id="bgmInput" type="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus" hidden />
+            <input id="beatsInput" type="file" accept=".json,application/json" hidden />
+            <p id="musicStatus" class="media-status">当前使用：内置音乐</p>
+            <p id="musicPending" class="media-warning" hidden></p>
+            <p class="media-note">
+              自定义 BGM 需要同时上传对应的 beats.json（拍点按秒从 BGM 开头计时）；只上传其中一个时会提示补传另一个。
+              保留内置开场倒计时与新年文字，自定义节拍接管后续烟花节奏和终章排期；两者都只保存在本机浏览器。
+            </p>
+          </section>
         </div>
       </div>
 

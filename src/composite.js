@@ -85,7 +85,7 @@ export class StageCompositor {
 
   // 同一张照片的卡片内容（渐变金边 + 圆角照片 + 光晕/投影）缓存成离屏画布，换照片或换横竖屏布局时重建
   cardCache(card, cssW, cssH, fx, fy, photo) {
-    const metrics = photo || { maxW: 0.33, maxH: 0.64 };
+    const metrics = card.metrics || photo || { maxW: 0.33, maxH: 0.64 };
     const img = card.img;
     const src = img.currentSrc || img.src;
     const key = `${src}|${img.naturalWidth}x${img.naturalHeight}|${cssW}x${cssH}|${this.width}x${this.height}|${metrics.maxW}x${metrics.maxH}`;
@@ -93,10 +93,10 @@ export class StageCompositor {
 
     const k = (fx + fy) / 2;
     const smCss = Math.min(cssW, cssH);
-    // img：max-width/max-height 按布局比例限制（相对舞台宽/高），按原始宽高比缩小（不放大）
+    // img：按布局比例限制边界（相对舞台宽/高），等比 contain 适配并允许小图放大（与 DOM 显式尺寸保持一致）
     const maxW = metrics.maxW * cssW;
     const maxH = metrics.maxH * cssH;
-    const fit = Math.min(1, maxW / img.naturalWidth, maxH / img.naturalHeight);
+    const fit = Math.min(maxW / img.naturalWidth, maxH / img.naturalHeight);
     const imgW = img.naturalWidth * fit * fx;
     const imgH = img.naturalHeight * fit * fy;
 

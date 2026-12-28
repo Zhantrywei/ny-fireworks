@@ -135,18 +135,37 @@ const sheepStart = round2(line2Launch + 4.6);
 const cometLaunch = round2(sheepStart + 5.2);
 
 // 时间轴（相对点击“开始”的秒数，均为烟花弹发射时刻；倒计时与祝福语由 CROWD_BGM 的人声节点反推）
+// 终章照片时段结束时刻 E 会按照片张数与 BGM 时长动态计算（见 FINALE_SCHEDULE），收尾/终章/重播都跟随 E
 export const TIMELINE = {
   countdownLaunches, // 0.19 / 1.51 / 2.76
   line1Launch, // 3.35
   line2Launch, // 3.75
   sheepLaunches: [sheepStart, round2(sheepStart + 0.13), round2(sheepStart + 0.26)], // 8.35 / 8.48 / 8.61
   cometLaunch, // 13.55
-  finaleLaunch: round2(cometLaunch + 2.25), // 15.8
-  finaleStagger: 4.1, // 相邻两张照片的发射间隔
-  finaleClosingDelay: 4.9, // 最后一张照片发射后多久开始收尾齐放
-  finaleThanksDelay: 7.0, // 最后一张照片发射后多久发射终章第一行“2027”文字烟花（收尾齐放之后）
+  finaleLaunch: round2(cometLaunch + 2.25), // 15.8，终章照片时段起点 F
+  finaleClosingDelay: 4.9, // 终章照片时段结束（E）后多久开始收尾齐放
+  finaleThanksDelay: 7.0, // E 后多久发射终章第一行“2027”文字烟花（收尾齐放之后）
   finaleThanksStagger: 0.4, // 终章第一行“2027”与第二行“皆得所愿”的发射间隔
-  finaleReplayDelay: 13.5, // 最后一张照片发射后多久出现重播按钮（等终章两行文字消散后再出现）
+  finaleReplayDelay: 13.5, // E 后多久出现重播按钮（等终章两行文字消散后再出现）
+};
+
+// 终章自适应排期：照片从 F 开始均匀排进 S 个时段，空余时段穿插普通烟花；整场演出尽量落在 60 秒内并提前于 BGM 结束
+export const FINALE_SCHEDULE = {
+  targetDuration: 60, // 理想总时长（秒，含录屏结尾渐暗与黑屏保持）
+  bgmEndGuard: 0.8, // 演出结束点与 BGM 末尾至少保留的余量（秒）
+  minSlots: 8, // 照片较少时终章至少切成多少个时间段用来穿插普通烟花
+  singlePhotoLimit: 10, // 照片少于此数时每轮打 1 张并居中；否则每轮 2 张（奇数末张单人居中）
+};
+
+// 本地媒体限制：照片与 BGM/beats.json 都只保存在当前浏览器的 IndexedDB，不会上传服务器
+export const MEDIA_LIMITS = {
+  maxPhotos: 20,
+  maxPhotoBytes: 10 * 1024 * 1024,
+  maxPhotoEdge: 2048, // 展示用图片长边上限（等比缩小，不放大）
+  thumbEdge: 480, // 缩略图长边上限
+  maxBgmBytes: 50 * 1024 * 1024,
+  minBgmDuration: 55, // 秒；过短无法容纳内置开场、最多 20 张照片与终章收尾
+  maxBeats: 2000,
 };
 
 // 背景音乐（public/audio/bgm*.mp3，取第一个）：点击开始后与音效、人声一起播放；出现「再看一次」时淡出，重播从头开始
@@ -162,7 +181,7 @@ export const RECORD_FADE = {
   holdBlack: 0.2,
 };
 
-// 节拍烟花：跟随 src/beats.json 的拍点发射，发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍每 4 拍加大）
+// 节拍烟花：跟随 beats.json 的拍点发射（默认内置 src/beats.json，也可由用户上传 BGM + beats.json 接管），发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍加大）
 export const BEAT_FIREWORKS = {
   enabled: true,
   strong: {
@@ -191,10 +210,10 @@ export const BEAT_FIREWORKS = {
   endMargin: 0.2, // 出现「再看一次」前留白
 };
 
-// 终章依次打几张照片：0 表示 public/photos 里的照片全部打完；也可填 1 / 2 / 3 限制数量
+// 终章依次打几张用户照片：0 表示用户上传的照片全部打完；也可填 1 / 2 / 3 限制数量
 export const FINALE_PHOTO_COUNT = 0;
 
-// 终章照片顺序：'name' 按文件名自然排序（P-1、P-2、…、P-16）；'random' 每次播放/重播随机洗牌
+// 终章照片顺序：'name' 按上传顺序（重播保持一致）；'random' 每次播放/重播随机洗牌
 export const FINALE_PHOTO_ORDER = 'name';
 
 // 终章照片：横屏左右两张并排、竖屏上下两张堆叠；带轻微倾斜（位置/尺寸/烟花坐标见下方 LAYOUTS）
@@ -231,12 +250,12 @@ export const LAYOUTS = {
         { left: 0.295, top: 0.39, tilt: -5 },
         { left: 0.705, top: 0.41, tilt: 5 },
       ],
-      solo: null, // 单张时是否居中（横屏保持靠左）
+      solo: { left: 0.5, top: 0.42, tilt: 0 }, // 单张时居中展示，位置与居中烟花坐标对应
       slots: [
         [-14, 19.5, -8],
         [14, 19.5, -8],
       ],
-      soloSlot: null,
+      soloSlot: [0, 19.5, -8],
       fallbackShells: [
         [-15, 20, -11],
         [0, 22.5, -14],
@@ -244,6 +263,8 @@ export const LAYOUTS = {
       ],
       maxW: 0.33,
       maxH: 0.64,
+      soloMaxW: 0.46, // 单人/单张时允许更大的边界
+      soloMaxH: 0.68,
       revealScale: 1,
     },
     beat: BEAT_FIREWORKS,
@@ -293,6 +314,8 @@ export const LAYOUTS = {
       ],
       maxW: 0.78,
       maxH: 0.38,
+      soloMaxW: 0.86,
+      soloMaxH: 0.52,
       revealScale: 1,
     },
     beat: BEAT_FIREWORKS,
