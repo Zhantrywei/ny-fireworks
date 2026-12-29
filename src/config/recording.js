@@ -5,8 +5,9 @@ export const RECORD_FADE = {
 };
 
 // 旋转横屏录屏：开头整段播放逆时针旋转手机的引导视频（public/videos/rotate90.mp4），最后 crossfade 秒叠化到旋转 90° 的横屏演出
+// 使用相对路径以兼容自定义域名根路径与 GitHub Pages 子路径部署
 export const ROTATE_HINT = {
-  src: '/videos/rotate90.mp4',
+  src: './videos/rotate90.mp4',
   crossfade: 0.6,
   fallbackDuration: 3.07,
   readyTimeout: 2500,

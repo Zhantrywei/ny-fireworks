@@ -133,6 +133,7 @@ npm run preview
 ```text
 ny-fireworks/
 ├─ docs/                         # 需求文档与技术方案
+├─ .github/workflows/            # GitHub Actions 构建并发布 GitHub Pages
 ├─ index.html                    # 页面结构与各弹窗
 ├─ vite.config.js                # 音频扫描虚拟模块、Umami 按环境注入
 ├─ .env.example                  # 本地统计环境变量模板
@@ -234,6 +235,14 @@ server {
 - `/script.js` 可以缓存，`/api/send` 不应缓存。
 - 避免使用 HTTP 统计脚本导致 HTTPS 页面出现 Mixed Content。
 - Umami 后台账号、数据库端口、服务器地址与备案信息属于运维信息，不要写入仓库。
+
+### GitHub Pages 部署（可选演示站）
+
+仓库内置 `.github/workflows/deploy-pages.yml`，推送到 `main` 或手动触发 workflow 时会自动执行 `npm test`、`npm run build` 并将 `dist/` 发布到 GitHub Pages。首次启用需在仓库 Settings → Pages 中将 Source 设为 GitHub Actions，完成后可通过 `https://<用户名>.github.io/ny-fireworks/` 访问。
+
+- 生产构建使用相对资源路径（`base: './'`、`./audio/...`、`./videos/...`），同一份 `dist/` 可同时部署到自定义域名根路径和 GitHub Pages 项目子路径。
+- 同时保留自定义域名 Nginx 站点与 GitHub Pages 时，两处站点独立运行；浏览器 IndexedDB 按域名隔离，照片和音乐设置不会互通。
+- GitHub Pages 没有自定义域名站点的同源 `/script.js`、`/api/send` 代理，统计脚本会安全降级（404 不影响功能）。如确需在 Pages 启用统计，可在仓库 Settings → Variables 配置 `UMAMI_BUILD_SRC` 与 `UMAMI_BUILD_WEBSITE_ID`（workflow 已透传，需使用 HTTPS 地址）。
 
 ## 浏览器兼容与已知限制
 

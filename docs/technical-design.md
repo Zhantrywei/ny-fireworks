@@ -497,13 +497,14 @@ DB: ny-fireworks (version 2)
 
 ## 11. 部署与运维
 
-1. `npm run build` 生成静态文件（默认 `dist/`，已在 `.gitignore` 中），部署到 HTTPS 静态站点；本地构建验证可使用临时 `outDir` 并在结束后清理。
-2. 生产统计使用同源 `/script.js` 与 `/api/send`，由站点 Nginx 反向代理到 Umami；`/api/send` 设置 `Cache-Control: no-store`。
-3. `vite.config.js` 注入逻辑：
+1. `npm run build` 生成静态文件（默认 `dist/`，已在 `.gitignore` 中），部署到 HTTPS 静态站点；本地构建验证可使用临时 `outDir` 并在结束后清理。构建使用相对基路径（`base: './'`）和相对资源路径（`./audio/...`、`./videos/rotate90.mp4`），同一份 `dist/` 可部署在域名根路径或 GitHub Pages 项目子路径。
+2. 仓库提供 `.github/workflows/deploy-pages.yml`：推送到 `main` 或手动触发时执行 `npm test` → `npm run build`，通过 `actions/deploy-pages` 发布 `dist/`。启用时需将 GitHub Pages 的 Source 设为 GitHub Actions，默认访问地址为 `https://<用户名>.github.io/ny-fireworks/`；如配置仓库 Variables `UMAMI_BUILD_SRC` / `UMAMI_BUILD_WEBSITE_ID`，workflow 会透传给构建（未配置时继续使用 `/script.js`，在无代理的 Pages 上安全降级）。
+3. 生产统计使用同源 `/script.js` 与 `/api/send`，由站点 Nginx 反向代理到 Umami；`/api/send` 设置 `Cache-Control: no-store`。自定义域名站点与 GitHub Pages 共存时，两者为独立站点源，IndexedDB 数据不互通。
+4. `vite.config.js` 注入逻辑：
    - 开发（`vite`）：`UMAMI_DEV_SRC` / `UMAMI_DEV_WEBSITE_ID`，为空不注入；
    - 构建（`vite build`）：默认 `/script.js` + 线上 website-id，可用 `UMAMI_BUILD_SRC` / `UMAMI_BUILD_WEBSITE_ID` 覆盖。
-4. `.env*.local` 已被 `.gitignore` 忽略；开发统计地址/端口、Umami 后台账号、数据库端口与服务器信息仅保存在运维侧或本地未跟踪文件，仓库只保留 `.env.example` 占位模板。
-5. 发布前检查：`npm test` 通过 → `npm run build` 成功 → 关键浏览器冒烟/录制回归通过 → 无敏感信息或用户照片进入 Git。
+5. `.env*.local` 已被 `.gitignore` 忽略；开发统计地址/端口、Umami 后台账号、数据库端口与服务器信息仅保存在运维侧或本地未跟踪文件，仓库只保留 `.env.example` 占位模板。
+6. 发布前检查：`npm test` 通过 → `npm run build` 成功 → 关键浏览器冒烟/录制回归通过 → 无敏感信息或用户照片进入 Git。
 
 ## 12. 已知限制与后续演进
 

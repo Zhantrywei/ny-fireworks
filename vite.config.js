@@ -23,7 +23,7 @@ function listFiles(dir, exts) {
 // 扫描 public/audio，往里丢文件即可被自动发现（照片改由用户在页面上传，存浏览器 IndexedDB）
 function scanAssets() {
   const audio = listFiles(path.join(publicDir, 'audio'), AUDIO_EXT);
-  const url = (f) => `/audio/${encodeURIComponent(f)}`;
+  const url = (f) => `./audio/${encodeURIComponent(f)}`;
   const isBgm = (f) => /^bgm/i.test(f);
   const isCrowd = (f) => /^crowd/i.test(f);
   const isLaunch = (f) => !isBgm(f) && !isCrowd(f) && /^launch/i.test(f);
@@ -93,6 +93,8 @@ export default defineConfig(({ command, mode }) => {
           websiteId: env.UMAMI_DEV_WEBSITE_ID || '',
         };
   return {
+    // 构建产物使用相对路径，同一份 dist 可同时部署在域名根路径和 GitHub Pages 项目子路径
+    base: command === 'build' ? './' : '/',
     plugins: [assetsPlugin(), umamiPlugin(umami)],
     server: { port: 5173, host: '0.0.0.0' },
   };
