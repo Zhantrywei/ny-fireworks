@@ -452,7 +452,7 @@ DB: ny-fireworks (version 2)
 
 ### 10.1 仓库内自动化测试（`npm test`）
 
-- 命令：`node --test tests`（零外部依赖），当前 **12 个测试套件、81 个用例**。
+- 命令：`node --test`（零外部依赖），当前 **12 个测试套件、81 个用例**。
 - `tests/unit/`（9 个文件）：只测纯领域模块，不触达 DOM/Three.js/WebAudio/IndexedDB：
   - `finaleSchedule.test.js`：终章锚点、排期槽位、筛选与随机洗牌。
   - `beatPlan.test.js`：静默窗口、发射提前量、强拍类型/配色、左右交替。
@@ -479,7 +479,7 @@ DB: ny-fireworks (version 2)
 - 仅使用合成测试素材；任何测试不读取、不写入真实个人照片/音乐。
 - 自动化测试不写仓库内 `dist/`、截图或视频；临时端口与输出目录放在系统临时目录。
 - 领域函数通过注入 `rng`、时钟与端口替身保持确定性；避免依赖真实等待的领域断言。
-- 可选覆盖率参考：`node --test --experimental-test-coverage tests`；重点保障领域模块分支覆盖。
+- 可选覆盖率参考：`node --test --experimental-test-coverage`；重点保障领域模块分支覆盖。
 
 ### 10.4 需求验收映射
 

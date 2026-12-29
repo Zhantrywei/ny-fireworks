@@ -10,7 +10,7 @@
 ```bash
 npm run dev      # Vite 开发服务器
 npm run build    # 生产构建到 dist/（已忽略，不提交）
-npm test         # node --test tests，零外部依赖
+npm test         # node --test，零外部依赖
 ```
 
 测试位于 `tests/unit`（9 个领域单测文件）和 `tests/integration`（3 个应用层集成测试文件），当前基线为 12 个套件、81 个用例全部通过。新增测试沿用 `node:test` + `node:assert/strict`，不要引入测试框架依赖。
