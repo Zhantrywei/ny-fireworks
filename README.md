@@ -2,6 +2,11 @@
 
 一个基于 Three.js 的跨年主题互动烟花秀网页：上传自己的照片和背景音乐，即可生成一场约 60 秒的海上烟花演出，并支持全屏录制导出视频。照片与音乐只保存在当前浏览器的 IndexedDB 中，不会上传到服务器。
 
+## 文档
+
+- [需求文档](./docs/requirements.md)：角色与场景、功能需求、非功能约束与验收场景。
+- [技术方案](./docs/technical-design.md)：技术栈、功能优先分层架构、核心流程、兼容性与响应式、测试方案。
+
 ## 功能特性
 
 - 完整演出流程：倒计时 `3 / 2 / 1` → 文字烟花「2027 / 新年快乐」→ 三只小羊 → 终章照片 → 收尾齐放 → 文字烟花「2027 / 皆得所愿」→ 重播与「照片与音乐设置」入口。
@@ -10,7 +15,7 @@
 - 自适应终章：按照片张数和 BGM 时长自动排布照片与补位烟花，奇数末张或单张照片居中展示，整场尽量控制在 60 秒内并提前于 BGM 结束。
 - 音乐与节拍：内置 BGM、倒计时人声与升空/爆炸音效；可上传自定义 BGM（可搭配对应 `beats.json` 精确卡点，不传则默认沿用内置节拍），自定义 BGM 音量支持 0%–300%。
 - 横竖屏布局：根据屏幕方向自动使用 16:9 横屏或 9:16 竖屏舞台，并同步调整文字、照片和小羊的位置。
-- 录屏导出：支持横屏 16:9、竖屏 9:16、旋转横屏 9:16 三种方向，以及 1080p 超采样 / 2K 两档画质；录制结束自动下载。
+- 录屏导出：支持横屏 16:9、竖屏 9:16、旋转横屏 9:16 三种方向，标准 1080p / 2K 两档画质；在 URL 中附加 `?rec4k=1` 可额外开启各方向的 4K 档位；录制结束自动下载。
 - 页面生命周期处理：普通演出切到后台时冻结音频时钟，回前台继续播放；录屏前提示保持前台，录制中切到后台会取消本次录制并丢弃已录内容。
 - 匿名统计：通过 Umami 记录页面访问与录屏流程事件，不包含照片、音频、文件名等个人媒体信息。
 
@@ -20,6 +25,7 @@
 - [Vite](https://vite.dev/) `^7.2`（开发服务器与构建）
 - 原生 JavaScript / CSS
 - WebAudio、Canvas 2D、MediaRecorder、IndexedDB
+- Node 内置 `node:test`（零依赖单元测试与集成测试）
 
 ## 快速开始
 
@@ -31,6 +37,12 @@ npm run dev
 ```
 
 开发服务器默认运行在 `http://localhost:5173/`。
+
+```bash
+npm test
+```
+
+运行领域单元测试与应用层集成测试（`tests/unit`、`tests/integration`，共 81 个用例）。
 
 ```bash
 npm run build
@@ -71,16 +83,19 @@ npm run preview
 
 ### 录屏
 
-点击「点击开始」后可选择直接播放或开始录屏。录屏弹窗支持：
+点击「点击开始」后可选择直接播放或开始录屏。默认弹窗提供每种方向的 1080p / 2K 两档画质；在 URL 后附加 `?rec4k=1` 后，会额外显示 4K 档位（30fps、40 Mbps）。
 
-| 方向 | 输出 | 帧率 | 视频码率 | 渲染方式 |
-| --- | --- | --- | --- | --- |
-| 横屏 16:9 · 1080p 超采样 | 1920×1080 | 60fps | 16 Mbps | 舞台 2x（3840×2160）缩到 1080p |
-| 横屏 16:9 · 2K | 2560×1440 | 60fps | 24 Mbps | 原生渲染 |
-| 竖屏 9:16 · 1080p | 1080×1920 | 30fps | 12 Mbps | 原生渲染 |
-| 竖屏 9:16 · 2K | 1440×2560 | 30fps | 20 Mbps | 原生渲染 |
-| 旋转横屏 9:16 · 1080p | 1080×1920 | 30fps | 12 Mbps | 横屏舞台 2x 超采样后旋转输出 |
-| 旋转横屏 9:16 · 2K | 1440×2560 | 30fps | 20 Mbps | 横屏舞台原生渲染后旋转输出 |
+| 方向 | 画质档位 | 输出 | 帧率 | 视频码率 | 渲染方式 |
+| --- | --- | --- | --- | --- | --- |
+| 横屏 16:9 | 1080p 超采样 | 1920×1080 | 60fps | 16 Mbps | 舞台 2x（3840×2160）缩到 1080p |
+| 横屏 16:9 | 2K | 2560×1440 | 60fps | 24 Mbps | 原生渲染 |
+| 横屏 16:9 | 4K（`?rec4k=1`） | 3840×2160 | 30fps | 40 Mbps | 原生渲染 |
+| 竖屏 9:16 | 1080p | 1080×1920 | 30fps | 12 Mbps | 原生渲染 |
+| 竖屏 9:16 | 2K | 1440×2560 | 30fps | 20 Mbps | 原生渲染 |
+| 竖屏 9:16 | 4K（`?rec4k=1`） | 2160×3840 | 30fps | 40 Mbps | 原生渲染 |
+| 旋转横屏 9:16 | 1080p | 1080×1920 | 30fps | 12 Mbps | 横屏舞台 2x 超采样后旋转输出 |
+| 旋转横屏 9:16 | 2K | 1440×2560 | 30fps | 20 Mbps | 横屏舞台原生渲染后旋转输出 |
+| 旋转横屏 9:16 | 4K（`?rec4k=1`） | 2160×3840 | 30fps | 40 Mbps | 横屏舞台原生渲染后旋转输出 |
 
 - 点击「开始录屏」后会尝试进入全屏，并使用 `canvas.captureStream` + WebAudio `MediaStreamDestination` + `MediaRecorder` 录制画面与声音。
 - 容器优先使用 MP4（H.264 + AAC），浏览器不支持时自动回退 WebM。
@@ -110,32 +125,53 @@ npm run preview
 
 ## 项目结构
 
+代码按业务功能组织（`features/*`），每个功能内部区分领域规则、应用编排、基础设施适配与界面；`src/config` 按关注点拆分，`src/bootstrap.js` 是唯一的组合根。
+
 ```text
 ny-fireworks/
-├─ index.html                 # 页面结构与各弹窗
-├─ vite.config.js             # 音频扫描虚拟模块、Umami 按环境注入
-├─ .env.example               # 本地统计环境变量模板
+├─ docs/                         # 需求文档与技术方案
+├─ index.html                    # 页面结构与各弹窗
+├─ vite.config.js                # 音频扫描虚拟模块、Umami 按环境注入
+├─ .env.example                  # 本地统计环境变量模板
 ├─ public/
-│  ├─ audio/                  # 内置 BGM、人群人声、音效
-│  ├─ photos/                 # 仅保留 .gitkeep，忽略个人照片
-│  └─ videos/rotate90.mp4     # 旋转横屏录制引导视频
+│  ├─ audio/                     # 内置 BGM、人群人声、音效
+│  ├─ photos/                    # 仅保留 .gitkeep，忽略个人照片
+│  └─ videos/rotate90.mp4        # 旋转横屏录制引导视频
+├─ tests/
+│  ├─ unit/                      # 领域纯函数与状态机单测
+│  └─ integration/               # 应用层集成测试（测试替身）
 └─ src/
-   ├─ main.js                 # 主流程、UI、演出时间轴、录屏与页面生命周期
-   ├─ config.js               # 时间轴、布局、照片排期、限制、主题与录音参数
-   ├─ world.js                # 夜空、远山城市、跨海大桥、海面
-   ├─ audio.js                # WebAudio 混音、BGM/音效、录屏音轨与后台暂停
-   ├─ recorder.js             # 录制档位与 MediaRecorder 封装
-   ├─ composite.js            # WebGL 帧与 DOM 照片卡片的 2D 合成画布
-   ├─ mediaStore.js           # IndexedDB 存取、图片处理、beats.json 校验
-   ├─ patterns.js             # 文字与小羊点阵生成
-   ├─ beats.json              # 内置节拍
-   ├─ style.css               # 页面样式与响应式布局
-   └─ fireworks/
-      ├─ RocketSystem.js      # 升空火箭与尾焰
-      ├─ FireworkSystem.js    # 烟花调度、配色与环境烟花
-      ├─ BurstFirework.js     # 爆炸粒子
-      ├─ ShapeFirework.js     # 文字/图案成形烟花
-      └─ SmokeSystem.js       # 烟雾
+   ├─ main.js                    # 极简入口，导入 bootstrap
+   ├─ bootstrap.js               # 组合根：创建适配器/用例/控制器并绑定事件
+   ├─ style.css                  # 页面样式与响应式布局
+   ├─ beats.json                 # 内置节拍
+   ├─ config/
+   │  ├─ show.js                 # 时间轴、主题、照片排期、节拍烟花、BGM 参数
+   │  ├─ layout.js               # 横竖屏舞台布局与照片卡片样式
+   │  ├─ media.js                # 照片/BGM/节拍限制
+   │  └─ recording.js            # 9 档录制参数、渐暗、旋转引导与 MIME 优先级
+   ├─ shared/
+   │  ├─ analytics.js            # Umami 匿名事件安全封装
+   │  ├─ toast.js                # Toast 提示与结束页抬升
+   │  ├─ replayActions.js        # 重播/设置入口显隐
+   │  └─ audio/AudioManager.js   # WebAudio 混音、BGM 时钟、后台暂停、录制音轨
+   └─ features/
+      ├─ show/
+      │  ├─ domain/              # 终章排期、节拍计划、主题选择、点阵壳
+      │  └─ application/         # showController 演出流程、showPatterns
+      ├─ media/
+      │  ├─ domain/              # 照片规则、BGM/节拍校验、错误文案、开始状态
+      │  ├─ application/         # mediaLibrary 媒体库用例
+      │  ├─ infrastructure/      # IndexedDB 仓储、照片 EXIF/压缩处理
+      │  └─ ui/                  # 设置弹窗、照片拖拽排序、节拍帮助
+      ├─ recording/
+      │  ├─ domain/              # 档位映射/4K 开关、录制会话状态机
+      │  ├─ application/         # recordingController、visibilityCoordinator
+      │  ├─ infrastructure/      # CanvasRecorder、StageCompositor
+      │  └─ ui/                  # 录屏确认弹窗、旋转引导视频
+      └─ stage/
+         ├─ ThreeStage.js        # Three.js 舞台、布局与像素尺寸
+         └─ render/              # 场景 world、点阵 patterns、fireworks/*
 ```
 
 ## 统计与部署
@@ -202,10 +238,12 @@ server {
 - 依赖 WebGL、WebAudio、IndexedDB、`MediaRecorder` 与 `canvas.captureStream`；不支持 MP4 录制时会回退为 WebM。
 - 音频播放和全屏录制需要用户点击手势触发。
 - 自定义 BGM 必须至少 55 秒；不上传 `beats.json` 时默认沿用内置节拍（按 BGM 时长截取），上传对应的 `beats.json` 可让烟花节奏精确对齐。
+- 4K 档位默认隐藏，仅在 URL 带 `?rec4k=1` 时开放，文件体积与编码压力较大。
 - 所有用户媒体只保存在当前浏览器中，不会跨设备同步；清理浏览器站点数据会删除已上传的照片与音乐。
 
 ## 开发提示
 
-- 调整演出时间轴、主题配色、照片排期、横竖屏布局或限制参数，主要修改 `src/config.js`。
+- 调整演出时间轴、主题配色、照片排期、横竖屏布局、媒体限制或录屏档位，修改 `src/config/` 下对应模块（`show.js`、`layout.js`、`media.js`、`recording.js`）。
+- 业务规则优先放在 `src/features/*/domain/`，保持纯函数、无 DOM/Three.js/WebAudio 依赖；修改后运行 `npm test`。新增用例放入 `tests/unit` 或 `tests/integration`。
 - 新增或替换内置音频只需放入 `public/audio/` 并按命名约定命名，开发服务器会自动刷新。
 - 修改统计配置：开发环境编辑本地 `.env.development.local`（格式参考 `.env.example`）；生产环境如需覆盖默认值，可设置 `UMAMI_BUILD_SRC` 与 `UMAMI_BUILD_WEBSITE_ID`。

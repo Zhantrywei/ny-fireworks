@@ -1,4 +1,4 @@
-import { MEDIA_LIMITS } from './config.js';
+import { MEDIA_LIMITS } from '../../config/media.js';
 
 // 背景音乐 + 升空/爆炸音效（WebAudio）。音频文件缺失时自动降级：BGM 静音，升空与爆炸用合成音代替
 export class AudioManager {

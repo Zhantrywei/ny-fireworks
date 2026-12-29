@@ -1,6 +1,6 @@
 // 录制合成画布：画布流的视频只包含 canvas，不包含叠加在上面的 DOM 照片卡片，
 // 所以每帧把 WebGL 画面画进 2D 合成画布后，再按 .photo-card 的样式/位置/倾斜/缩放/透明度把照片卡片画一遍
-import { PHOTO_CARD_STYLE } from './config.js';
+import { PHOTO_CARD_STYLE } from '../../../config/layout.js';
 
 const CARD_BG_STOPS = [
   [0, '#fff8e2'],

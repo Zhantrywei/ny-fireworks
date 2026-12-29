@@ -3,6 +3,7 @@ import { ShapeFirework } from './ShapeFirework.js';
 import { BurstFirework } from './BurstFirework.js';
 import { SmokeSystem } from './SmokeSystem.js';
 import { mulberry32 } from '../patterns.js';
+import { AMBIENT_PALETTE } from '../../../../config/show.js';
 
 const PALETTES = {
   pink: { main: '#ff3f9e', colors: ['#ff3f9e', '#ff62b2', '#ff86c6', '#ff2f86'] },
@@ -16,20 +17,6 @@ const PALETTES = {
 };
 
 // 背景烟花主色调（参考真实夜景：粉、紫、金、蓝、白为主）
-export const AMBIENT_PALETTE = [
-  'pink',
-  'purple',
-  'gold',
-  'blue',
-  'magenta',
-  'violet',
-  'white',
-  'pink',
-  'purple',
-  'gold',
-  'blue',
-  'red',
-];
 
 const colorCache = new Map();
 function colorOf(hex) {

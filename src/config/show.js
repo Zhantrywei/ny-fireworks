@@ -112,7 +112,7 @@ export const CROWD_BGM = {
   cues: { three: 0.68, two: 2.0, one: 3.25, happy: 4.18 },
 };
 
-// 发射到图案成形所需时长（秒），需与 main.js 中 COUNTDOWN_SHELL / TEXT_SHELL 的 launchDur 及 SHAPE 的 converge 参数一致
+// 发射到图案成形所需时长（秒），需与 features/show/domain/shells.js 中 COUNTDOWN_SHELL / TEXT_SHELL 的 launchDur 及 SHAPE 的 converge 参数一致
 const DIGIT_LAUNCH_DUR = 0.74;
 const TEXT_LAUNCH_DUR = 0.78;
 const TEXT_CONVERGE_DUR = 0.16 + 0.82; // convergeStart + convergeDur
@@ -157,37 +157,11 @@ export const FINALE_SCHEDULE = {
   singlePhotoLimit: 10, // 照片少于此数时每轮打 1 张并居中；否则每轮 2 张（奇数末张单人居中）
 };
 
-// 本地媒体限制：照片与 BGM/beats.json 都只保存在当前浏览器的 IndexedDB，不会上传服务器
-export const MEDIA_LIMITS = {
-  maxPhotos: 20,
-  maxPhotoBytes: 10 * 1024 * 1024,
-  maxPhotoEdge: 2048, // 展示用图片长边上限（等比缩小，不放大）
-  thumbEdge: 480, // 缩略图长边上限
-  maxBgmBytes: 50 * 1024 * 1024,
-  maxBgmVolumeScale: 3, // 自定义 BGM 音量上限（100% = 现有混音基准，300% = 3 倍，经 BGM 支路软限幅保护）
-  minBgmDuration: 55, // 秒；过短无法容纳内置开场、最多 20 张照片与终章收尾
-  maxBeats: 2000,
-};
-
 // 背景音乐（public/audio/bgm*.mp3，取第一个）：点击开始后与音效、人声一起播放；出现「再看一次」时淡出，重播从头开始
 export const BGM = {
   volume: 0.42,
   fadeIn: 1.2,
   fadeOut: 1.5,
-};
-
-// 录屏结尾：停在最后一帧渐暗到黑屏的时长（秒）与全黑保持时长（秒，确保末尾编码进黑帧）；duration 设为 0 关闭
-export const RECORD_FADE = {
-  duration: 1.5,
-  holdBlack: 0.2,
-};
-
-// 旋转横屏录屏：开头整段播放逆时针旋转手机的引导视频（public/videos/rotate90.mp4），最后 crossfade 秒叠化到旋转 90° 的横屏演出
-export const ROTATE_HINT = {
-  src: '/videos/rotate90.mp4',
-  crossfade: 0.6,
-  fallbackDuration: 3.07,
-  readyTimeout: 2500,
 };
 
 // 节拍烟花：跟随 beats.json 的拍点发射（默认内置 src/beats.json，也可由用户上传 BGM 接管，可选上传 beats.json 覆盖节拍），发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍加大）
@@ -219,118 +193,33 @@ export const BEAT_FIREWORKS = {
   endMargin: 0.2, // 出现「再看一次」前留白
 };
 
+// 背景随机烟花的配色池
+export const AMBIENT_PALETTE = [
+  'pink',
+  'purple',
+  'gold',
+  'blue',
+  'magenta',
+  'violet',
+  'white',
+  'pink',
+  'purple',
+  'gold',
+  'blue',
+  'red',
+];
+
 // 终章依次打几张用户照片：0 表示用户上传的照片全部打完；也可填 1 / 2 / 3 限制数量
 export const FINALE_PHOTO_COUNT = 0;
 
 // 终章照片顺序：'name' 按上传顺序（重播保持一致）；'random' 每次播放/重播随机洗牌
 export const FINALE_PHOTO_ORDER = 'name';
 
-// 终章照片：横屏左右两张并排、竖屏上下两张堆叠；带轻微倾斜（位置/尺寸/烟花坐标见下方 LAYOUTS）
+// 终章照片：横屏左右两张并排、竖屏上下两张堆叠；带轻微倾斜（位置/尺寸/烟花坐标见布局配置）
 export const PHOTO_SLOTS = [
   { pos: [-14, 19.5, -8] },
   { pos: [14, 19.5, -8] },
 ];
 
-// 照片卡片样式比例（相对舞台短边，CSS 与录制合成画布共用，保证预览与成片一致）
-export const PHOTO_CARD_STYLE = {
-  pad: 0.0055,
-  radiusOuter: 0.026,
-  radiusInner: 0.0205,
-  shadowGlow: 0.018,
-  shadowWide: 0.07,
-  shadowDark: 0.045,
-  shadowOffset: 0.016,
-};
-
 // 照片弹出时的烟花：金色大花在相框后方炸开；sideDelay 为同屏第二张照片比第一张晚发射的秒数（横屏先左后右，竖屏先上后下）
 export const PHOTO_REVEAL = { type: 'grand', palette: 'gold', power: 1.0, launchDur: 0.85, sideDelay: 0.55 };
-
-// 横屏 / 竖屏两套演出布局：按打开时的屏幕方向自动选择（竖屏额外有 9:16 舞台与竖屏录制档位）
-export const LAYOUTS = {
-  landscape: {
-    key: 'landscape',
-    stageAspect: 16 / 9,
-    burstXScale: 1, // 非文字/照片烟花横向坐标缩放（竖屏收窄到画面中间）
-    textStyle: TEXT_STYLE,
-    pos: POS,
-    sheep: SHEEP,
-    photo: {
-      cards: [
-        { left: 0.295, top: 0.39, tilt: -5 },
-        { left: 0.705, top: 0.41, tilt: 5 },
-      ],
-      solo: { left: 0.5, top: 0.42, tilt: 0 }, // 单张时居中展示，位置与居中烟花坐标对应
-      slots: [
-        [-14, 19.5, -8],
-        [14, 19.5, -8],
-      ],
-      soloSlot: [0, 19.5, -8],
-      fallbackShells: [
-        [-15, 20, -11],
-        [0, 22.5, -14],
-        [15, 17, -5],
-      ],
-      maxW: 0.33,
-      maxH: 0.64,
-      soloMaxW: 0.46, // 单人/单张时允许更大的边界
-      soloMaxH: 0.68,
-      revealScale: 1,
-    },
-    beat: BEAT_FIREWORKS,
-    ambientMax: 10,
-    closingAmbientMax: 12,
-    thanksAmbientMax: 3,
-    postAmbientMax: 6,
-  },
-  portrait: {
-    key: 'portrait',
-    stageAspect: 9 / 16,
-    burstXScale: 0.24,
-    textStyle: {
-      ...TEXT_STYLE,
-      countdown: { ...TEXT_STYLE.countdown, targetHeight: 16.0, maxWidth: 11.0 },
-      line1: { ...TEXT_STYLE.line1, targetHeight: 6.2, maxWidth: 17.2 },
-      line2: { ...TEXT_STYLE.line2, targetHeight: 6.0, maxWidth: 17.2 },
-    },
-    pos: {
-      digit: [0, 19.5, -12],
-      line1: [0, 23.0, -12],
-      line2: [0, 14.6, -12],
-    },
-    sheep: {
-      ...SHEEP,
-      variants: [
-        { ...SHEEP.variants[0], targetHeight: 6.0, maxWidth: 6.2, pos: [-5.0, 12.8, -9] },
-        { ...SHEEP.variants[1], targetHeight: 7.4, maxWidth: 7.6, pos: [0, 21.5, -11] },
-        { ...SHEEP.variants[2], targetHeight: 5.9, maxWidth: 6.1, pos: [5.0, 12.6, -8] },
-      ],
-    },
-    photo: {
-      cards: [
-        { left: 0.5, top: 0.265, tilt: -3 },
-        { left: 0.5, top: 0.735, tilt: 3 },
-      ],
-      solo: { left: 0.5, top: 0.5, tilt: 0 },
-      slots: [
-        [0, 23.5, -8],
-        [0, 8.0, -8],
-      ],
-      soloSlot: [0, 14, -8],
-      fallbackShells: [
-        [0, 25, -12],
-        [0, 15, -10],
-        [0, 20, -15],
-      ],
-      maxW: 0.78,
-      maxH: 0.38,
-      soloMaxW: 0.86,
-      soloMaxH: 0.52,
-      revealScale: 1,
-    },
-    beat: BEAT_FIREWORKS,
-    ambientMax: 7,
-    closingAmbientMax: 9,
-    thanksAmbientMax: 2,
-    postAmbientMax: 5,
-  },
-};
