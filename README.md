@@ -4,6 +4,7 @@
 
 > 在线演示：[https://ny2027.ztrycode.top/](https://ny2027.ztrycode.top/)
 > 该地址为临时展示站点，可能不定期下线，仅用于展示当前代码效果。
+> GitHub Pages 演示：[https://zhantrywei.github.io/ny-fireworks/](https://zhantrywei.github.io/ny-fireworks/)
 
 ## 文档
 
@@ -238,7 +239,7 @@ server {
 
 ### GitHub Pages 部署（可选演示站）
 
-仓库内置 `.github/workflows/deploy-pages.yml`，推送到 `main` 或手动触发 workflow 时会自动执行 `npm test`、`npm run build` 并将 `dist/` 发布到 GitHub Pages。首次启用需在仓库 Settings → Pages 中将 Source 设为 GitHub Actions，完成后可通过 `https://<用户名>.github.io/ny-fireworks/` 访问。
+仓库内置 `.github/workflows/deploy-pages.yml`，推送到 `main` 或手动触发 workflow 时会自动执行 `npm test`、`npm run build` 并将 `dist/` 发布到 GitHub Pages。首次启用需在仓库 Settings → Pages 中将 Source 设为 GitHub Actions，完成后可通过 [https://zhantrywei.github.io/ny-fireworks/](https://zhantrywei.github.io/ny-fireworks/) 访问。
 
 - 生产构建使用相对资源路径（`base: './'`、`./audio/...`、`./videos/...`），同一份 `dist/` 可同时部署到自定义域名根路径和 GitHub Pages 项目子路径。
 - 同时保留自定义域名 Nginx 站点与 GitHub Pages 时，两处站点独立运行；浏览器 IndexedDB 按域名隔离，照片和音乐设置不会互通。
