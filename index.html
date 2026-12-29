@@ -118,7 +118,7 @@
             </div>
             <p id="musicPending" class="media-warning" hidden></p>
             <p class="media-note">
-              自定义 BGM 需要同时上传对应的 beats.json（拍点按秒从 BGM 开头计时）；只上传其中一个时会提示补传另一个。
+              自定义 BGM 可搭配对应的 beats.json（拍点按秒从 BGM 开头计时）让烟花精确卡点；只上传 BGM 时默认沿用内置节拍（按 BGM 时长截取），之后仍可随时补传 beats.json 覆盖节拍。只上传 beats.json 时需再补传 BGM 才会启用。
               保留内置开场倒计时与新年文字，自定义节拍接管后续烟花节奏和终章排期；两者都只保存在本机浏览器。
               音量仅作用于自定义 BGM（不影响人群声和烟花音效），100% 为现有混音基准、最高 300%；设置保存在本机浏览器，录屏导出的视频音轨同步生效。
             </p>
@@ -154,13 +154,13 @@
                 <li><code>beats_sec</code> 必填：拍点时间数组，单位秒，从 BGM 开头 0 秒计时，升序，最多 2000 个。</li>
                 <li><code>strong_beats_sec</code> 可选：强拍时间，需为 <code>beats_sec</code> 中的点；不填默认每 4 拍取 1 个强拍。</li>
                 <li><code>bpm</code> 可选：不填自动按拍点间隔估算；<code>duration_sec</code> 可选：音频总时长。</li>
-                <li>拍点要与上传的 BGM 对应；超出 BGM 时长的拍点会被忽略，全部超出会报错；BGM 需至少 55 秒。</li>
+                <li>拍点要与上传的 BGM 对应；超出 BGM 时长的拍点会被忽略，全部超出会报错；BGM 需至少 55 秒。不上传 beats.json 时默认沿用内置节拍（按 BGM 时长截取），之后可补传覆盖。</li>
               </ul>
             </section>
             <section class="beats-help-section">
               <h4 class="beats-help-subtitle">用 AI 提取节拍</h4>
               <p class="beats-help-desc">
-                把 BGM 音频发给豆包等 AI 工具，同时粘贴下面提示词；拿到返回的 JSON 后保存为 <code>beats.json</code>，再与对应 BGM 一起上传。
+                把 BGM 音频发给豆包等 AI 工具，同时粘贴下面提示词；拿到返回的 JSON 后保存为 <code>beats.json</code> 上传即可（可随 BGM 一起上传，已启用自定义 BGM 时补传会直接覆盖当前节拍）。
               </p>
               <pre id="beatsPromptText" class="beats-prompt"></pre>
               <div class="beats-help-copyrow">

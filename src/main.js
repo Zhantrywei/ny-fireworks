@@ -393,7 +393,7 @@ let photoDrag = null;
 let musicBusy = false;
 let mediaReady = false;
 let mediaInit = null;
-let customMusic = null; // { bgmName, beatsName, size, duration, beats }
+let customMusic = null; // { bgmName, beatsName, beatsBuiltin, size, duration, beats, blob, buffer }
 let customBgmVolume = 1; // 自定义 BGM 音量倍数：1 = 100%，最高 MEDIA_LIMITS.maxBgmVolumeScale
 let bgmVolumeSaveTimer = 0;
 let bgmVolumeSaveToken = 0;
@@ -670,7 +670,7 @@ function updateStartState() {
     hint = '请先上传至少 1 张照片（点下方“照片与音乐设置”）';
     warn = true;
   } else if (pendingBgm && !pendingBeats) {
-    hint = '已选择 BGM，请再上传对应的 beats.json 后才能开始';
+    hint = 'BGM 尚未启用成功，请在“照片与音乐设置”中重试或恢复内置';
     warn = true;
   } else if (pendingBeats && !pendingBgm) {
     hint = '已选择 beats.json，请再上传对应的 BGM 后才能开始';
@@ -701,7 +701,11 @@ function updateMusicUI() {
   const name = customMusic ? customMusic.bgmName : '内置音乐';
   const strongCount = Array.isArray(info.strong_beats_sec) ? info.strong_beats_sec.length : 0;
   let status = `当前使用：${name} · ${total.toFixed(1)}s · BPM ${Number(info.bpm || 0).toFixed(1)} · ${info.beats_sec.length} 拍（强拍 ${strongCount}）`;
-  if (customMusic) status += ` · 节拍文件：${customMusic.beatsName}`;
+  if (customMusic) {
+    status += customMusic.beatsBuiltin
+      ? ' · 节拍：内置（未上传 beats.json）'
+      : ` · 节拍文件：${customMusic.beatsName}`;
+  }
   if (customMusic && total < 58) status += '（时长偏短，照片较多时轮次会自动加快）';
   musicStatusEl.textContent = status;
 
@@ -713,7 +717,7 @@ function updateMusicUI() {
         : '已选择 BGM 与 beats.json，但尚未启用成功；请检查提示后重新上传，或点击“恢复内置”。',
     );
   } else if (pendingBgm) {
-    parts.push(`已选择 BGM「${pendingBgm.name}」（${pendingBgm.duration.toFixed(1)}s），请再上传对应的 beats.json 才能启用自定义音乐。`);
+    parts.push(`已选择 BGM「${pendingBgm.name}」（${pendingBgm.duration.toFixed(1)}s），但尚未启用成功；请重新上传或点击“恢复内置”。`);
   } else if (pendingBeats) {
     parts.push(`已选择节拍文件「${pendingBeats.name}」（${pendingBeats.preview.beats_sec.length} 拍），请再上传对应的 BGM 才能启用自定义音乐。`);
   }
@@ -976,10 +980,19 @@ function onPhotoPointerCancel(e) {
   finishPhotoDrag(false);
 }
 
-async function activateCustomMusic(bgm, beatsEntry, beats) {
+const BUILTIN_BEATS_ENTRY = { name: '内置节拍', builtin: true };
+
+// 只传 BGM 时沿用内置节拍，按 BGM 时长截掉超出部分
+function builtinBeatsForDuration(duration) {
+  return parseBeatsJson(JSON.stringify(builtinBeats), duration);
+}
+
+async function activateCustomMusic(bgm, beatsEntry, beats, toastText = '') {
+  const beatsBuiltin = !!(beatsEntry && beatsEntry.builtin);
   const record = {
     bgmName: bgm.name,
-    beatsName: beatsEntry.name,
+    beatsName: beatsEntry ? beatsEntry.name : BUILTIN_BEATS_ENTRY.name,
+    beatsBuiltin,
     size: bgm.size,
     duration: bgm.duration,
     beats,
@@ -989,10 +1002,21 @@ async function activateCustomMusic(bgm, beatsEntry, beats) {
   audio.setCustomBgmVolume(customBgmVolume);
   audio.setBgmBuffer(bgm.buffer);
   activeBeats = beats;
-  customMusic = { bgmName: record.bgmName, beatsName: record.beatsName, size: record.size, duration: record.duration, beats };
+  customMusic = {
+    bgmName: record.bgmName,
+    beatsName: record.beatsName,
+    beatsBuiltin,
+    size: record.size,
+    duration: record.duration,
+    beats,
+    blob: bgm.blob,
+    buffer: bgm.buffer,
+  };
   pendingBgm = null;
   pendingBeats = null;
-  showToast(`已启用自定义 BGM（${bgm.name}）`, 3400);
+  if (toastText) showToast(toastText, 5200);
+  else if (beatsBuiltin) showToast(`已启用自定义 BGM（${bgm.name}），节拍暂用内置，可再上传 beats.json 精确对齐`, 4800);
+  else showToast(`已启用自定义 BGM（${bgm.name}）`, 3400);
 }
 
 async function initMedia() {
@@ -1036,12 +1060,16 @@ async function initMedia() {
         );
         audio.setBgmBuffer(buffer);
         activeBeats = beats;
+        const beatsBuiltin = saved.beatsBuiltin === true;
         customMusic = {
           bgmName: saved.bgmName || '自定义音乐',
-          beatsName: saved.beatsName || 'beats.json',
+          beatsName: saved.beatsName || (beatsBuiltin ? BUILTIN_BEATS_ENTRY.name : 'beats.json'),
+          beatsBuiltin,
           size: saved.size || saved.bgmBlob.size,
           duration: buffer.duration,
           beats,
+          blob: saved.bgmBlob,
+          buffer,
         };
       } catch (err) {
         console.warn(err);
@@ -1997,16 +2025,26 @@ bgmInput.addEventListener('change', async () => {
     }
     pendingBgm = { name: file.name || '自定义音乐', size: file.size, blob: file, duration: buffer.duration, buffer };
     if (pendingBeats) {
-      let beats;
+      let beats = null;
+      let beatsError = null;
       try {
         beats = parseBeatsJson(pendingBeats.text, pendingBgm.duration);
       } catch (err) {
+        beatsError = err;
         pendingBeats = null;
-        throw err;
       }
-      await activateCustomMusic(pendingBgm, pendingBeats, beats);
+      if (beats) {
+        await activateCustomMusic(pendingBgm, pendingBeats, beats);
+      } else {
+        await activateCustomMusic(
+          pendingBgm,
+          BUILTIN_BEATS_ENTRY,
+          builtinBeatsForDuration(pendingBgm.duration),
+          `${mediaErrorMessage(beatsError)}；已改用内置节拍启用 BGM`,
+        );
+      }
     } else {
-      showToast('已选择 BGM，请再上传对应的 beats.json 才能启用', 4400);
+      await activateCustomMusic(pendingBgm, BUILTIN_BEATS_ENTRY, builtinBeatsForDuration(pendingBgm.duration));
     }
   } catch (err) {
     showToast(mediaErrorMessage(err), 5600);
@@ -2028,12 +2066,31 @@ beatsInput.addEventListener('change', async () => {
     validateBeatsFile(file);
     const text = await file.text();
     const preview = parseBeatsJson(text);
-    let beats = null;
-    if (pendingBgm) beats = parseBeatsJson(text, pendingBgm.duration);
     const entry = { name: file.name || 'beats.json', text, preview };
-    pendingBeats = entry;
-    if (pendingBgm) await activateCustomMusic(pendingBgm, entry, beats);
-    else showToast(`已选择 beats.json（${preview.beats_sec.length} 拍），请再上传对应的 BGM 才能启用`, 4400);
+    if (pendingBgm) {
+      let beats = null;
+      try {
+        beats = parseBeatsJson(text, pendingBgm.duration);
+      } catch (err) {
+        pendingBeats = null;
+        throw err;
+      }
+      pendingBeats = entry;
+      await activateCustomMusic(pendingBgm, entry, beats);
+    } else if (customMusic) {
+      const beats = parseBeatsJson(text, customMusic.duration);
+      const bgm = {
+        name: customMusic.bgmName,
+        size: customMusic.size,
+        blob: customMusic.blob,
+        duration: customMusic.duration,
+        buffer: customMusic.buffer,
+      };
+      await activateCustomMusic(bgm, entry, beats, `已按 beats.json 更新节拍（${entry.name}）`);
+    } else {
+      pendingBeats = entry;
+      showToast(`已选择 beats.json（${preview.beats_sec.length} 拍），请再上传对应的 BGM 才能启用`, 4400);
+    }
   } catch (err) {
     showToast(mediaErrorMessage(err), 5600);
   } finally {
@@ -2056,7 +2113,7 @@ function checkShowReady(returnToIntro = false) {
   if (pendingBgm || pendingBeats) {
     if (returnToIntro) introEl.classList.remove('hidden');
     openMediaModal();
-    showToast('请先补传对应的 beats.json 或 BGM，或恢复内置音乐', 4600);
+    showToast(pendingBeats && !pendingBgm ? '请先补传对应的 BGM，或恢复内置音乐' : '自定义音乐尚未启用成功，请重新上传或恢复内置音乐', 4600);
     return false;
   }
   return true;
@@ -2101,7 +2158,7 @@ startBtn.addEventListener('click', () => {
   }
   if (pendingBgm || pendingBeats) {
     openMediaModal();
-    showToast('请先补传对应的 beats.json 或 BGM，或恢复内置音乐', 4600);
+    showToast(pendingBeats && !pendingBgm ? '请先补传对应的 BGM，或恢复内置音乐' : '自定义音乐尚未启用成功，请重新上传或恢复内置音乐', 4600);
     return;
   }
   if (!openRecordAsk(startBtn)) beginShow();

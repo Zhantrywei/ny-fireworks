@@ -190,7 +190,7 @@ export const ROTATE_HINT = {
   readyTimeout: 2500,
 };
 
-// 节拍烟花：跟随 beats.json 的拍点发射（默认内置 src/beats.json，也可由用户上传 BGM + beats.json 接管），发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍加大）
+// 节拍烟花：跟随 beats.json 的拍点发射（默认内置 src/beats.json，也可由用户上传 BGM 接管，可选上传 beats.json 覆盖节拍），发射提前 launchDur 秒让爆开时刻落在拍点上（每拍都打，强拍加大）
 export const BEAT_FIREWORKS = {
   enabled: true,
   strong: {
