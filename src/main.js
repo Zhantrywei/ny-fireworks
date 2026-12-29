@@ -333,6 +333,17 @@ const recordAskEl = document.getElementById('recordAsk');
 const recordCloseBtn = document.getElementById('recordCloseBtn');
 const recordYesBtn = document.getElementById('recordYes');
 const recordNoBtn = document.getElementById('recordNo');
+// 4K 档位需通过链接参数 ?rec4k=1 开启，未带参数时不显示
+const qualityGroupEl = document.querySelector('.record-quality');
+const quality4kBtn = qualityGroupEl ? qualityGroupEl.querySelector('.quality-opt[data-quality="4k"]') : null;
+if (quality4kBtn) {
+  if (new URLSearchParams(window.location.search).get('rec4k') === '1') {
+    quality4kBtn.hidden = false;
+    qualityGroupEl.classList.add('has-4k');
+  } else {
+    quality4kBtn.remove();
+  }
+}
 const qualityBtns = Array.from(document.querySelectorAll('.quality-opt'));
 const orientationBtns = Array.from(document.querySelectorAll('.orientation-opt'));
 const rotateHintVideoEl = document.getElementById('rotateHintVideo');
@@ -429,15 +440,24 @@ const QUALITY_TEXT = {
   landscape: {
     hd: ['1080p 超采样', '60fps · 2x 渲染缩到 1080p（推荐）'],
     qhd: ['2K 2560×1440', '60fps · 原生渲染 · 文件更大'],
+    '4k': ['4K 3840×2160', '30fps · 原生渲染 · 文件很大'],
   },
   portrait: {
     hd: ['1080p 竖屏', '30fps · 1080×1920（推荐）'],
     qhd: ['2K 竖屏', '30fps · 1440×2560 · 文件更大'],
+    '4k': ['4K 竖屏', '30fps · 2160×3840 · 文件很大'],
   },
   rotated: {
     hd: ['1080p 旋转横屏', '30fps · 1080×1920 · 2x 渲染（推荐）'],
     qhd: ['2K 旋转横屏', '30fps · 1440×2560 · 文件更大'],
+    '4k': ['4K 旋转横屏', '30fps · 2160×3840 · 文件很大'],
   },
+};
+
+const QUALITY_PROFILE_KEYS = {
+  landscape: { hd: 'hd', qhd: 'qhd', '4k': 'uhd' },
+  portrait: { hd: 'portraitHd', qhd: 'portraitQhd', '4k': 'portraitUhd' },
+  rotated: { hd: 'rotatedHd', qhd: 'rotatedQhd', '4k': 'rotatedUhd' },
 };
 
 function setCardPlacement(card, spec) {
@@ -2137,20 +2157,8 @@ recordYesBtn.addEventListener('click', async () => {
     // 按弹窗中选择的视频方向切换演出布局与录制档位（PC 也可直接录竖屏 / 旋转横屏）
     const mode = recordOrientation === 'rotated' ? 'rotated' : recordOrientation === 'portrait' ? 'portrait' : 'landscape';
     const targetOrientation = mode === 'portrait' ? 'portrait' : 'landscape';
-    const profKey =
-      mode === 'rotated'
-        ? recordQuality === 'qhd'
-          ? 'rotatedQhd'
-          : 'rotatedHd'
-        : mode === 'portrait'
-          ? recordQuality === 'qhd'
-            ? 'portraitQhd'
-            : 'portraitHd'
-          : recordQuality === 'qhd'
-            ? 'qhd'
-            : 'hd';
-    const fallbackKey = mode === 'rotated' ? 'rotatedHd' : mode === 'portrait' ? 'portraitHd' : 'hd';
-    const prof = RECORD_PROFILES[profKey] || RECORD_PROFILES[fallbackKey];
+    const profKeys = QUALITY_PROFILE_KEYS[mode] || QUALITY_PROFILE_KEYS.landscape;
+    const prof = RECORD_PROFILES[profKeys[recordQuality]] || RECORD_PROFILES[profKeys.hd];
     if (layoutKey !== targetOrientation) applyLayout(targetOrientation);
 
     // 全屏必须在点击手势内同步发起（隐藏鼠标天然成立：画布流本来就不含鼠标）；
