@@ -2,6 +2,7 @@
 
 本文件面向参与本仓库的 AI 代理与协作者，只记录高价值的架构约束、不可回归行为和工作约定。完整说明见：
 - [README.md](./README.md)：使用说明、录屏档位、部署与统计代理。
+- [ARCHITECTURE.md](./ARCHITECTURE.md)：架构定位、依赖规则、设计模式与推荐阅读顺序。
 - [docs/requirements.md](./docs/requirements.md)：需求与非功能约束。
 - [docs/technical-design.md](./docs/technical-design.md)：架构、核心流程与测试体系。
 
